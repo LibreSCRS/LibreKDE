@@ -3,17 +3,17 @@
 # register at least this many tests. Recorded from the census the shared
 # test-floor gate printed on a full build; raise a row in the change that
 # adds tests to that binary.
-AgentCardDataSourceTest 20
+AgentCardDataSourceTest 22
 AgentControlClickTest 4
 AgentStartTest 4
 CardRenderersTest 16
 CardSelectionTest 11
-CardStateModelTest 10
+CardStateModelTest 11
 CardTreeTest 8
 CardWorkerTest 16
 CardsTest 7
 CredentialAgentStartTest 3
-CredentialControllerTest 47
+CredentialControllerTest 48
 CredentialGuidanceLocaleTest 3
 CredentialModelTest 10
 CredentialTextCoverageTest 5
@@ -25,9 +25,9 @@ IdentityLabelTest 36
 IdentityRowFoldingTest 16
 LatinCatalogTest 7
 MimeFormatMapTest 10
-ReadersTest 4
+ReadersTest 5
 SignJobTest 19
-SmartCardHandlerTest 101
+SmartCardHandlerTest 103
 appstreamtest.cmake 1
 check-catalogs.py 1
 identity-render-fence.cmake 1

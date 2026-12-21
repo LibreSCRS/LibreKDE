@@ -10,6 +10,13 @@
 
 set(CMAKE_AUTOMOC ON)
 
+ecm_qt_declare_logging_category(KioLogging_SRCS
+    HEADER kio_log_categories.h
+    IDENTIFIER LibreKDE::Kio::Logging
+    CATEGORY_NAME rs.librescrs.librekde.kio
+    DESCRIPTION "LibreKDE card:/ KIO worker"
+)
+
 # Pure core + the agent-backed data source, shared by the worker and the tests.
 # CardTree + CardRenderers are pure (no KIO, no transport). AgentCardDataSource
 # adds the agent-client dependency but stays KIO-free (driven by the worker
@@ -24,8 +31,12 @@ add_library(librekde-kio-core STATIC
     AgentCardDataSource.cpp
     CardWorkerLogic.h
     CardWorkerLogic.cpp
+    ${KioLogging_SRCS}
 )
-target_include_directories(librekde-kio-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(librekde-kio-core
+    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
+)
 # LibreAgent::ClientQt is PUBLIC because CardDataSource.h — the public seam every
 # consumer of this target compiles against — carries the client library's own
 # CertificateInfo in CertListResult. The alternative was a re-copied view struct,

@@ -169,8 +169,8 @@ void CredentialController::refresh()
 
     Client::AgentReader* reader = m_readerId.isEmpty() ? nullptr : m_client->reader(m_readerId);
     if (reader == nullptr) {
-        // A missing or stale --reader falls back to the first reader
-        // holding a card, so the window manages the obvious card instead of
+        // A missing or stale --reader falls back to the first reader holding
+        // a resolved card, so the window manages the obvious card instead of
         // dead-ending on NoCard. The explicit binding stays sticky (m_readerId
         // is untouched): should the bound reader (re)appear, it wins again on
         // the next registry event.
@@ -190,7 +190,10 @@ void CredentialController::refresh()
     // A relabel reaches here as a change of this reader (cardChanged), so the
     // label follows the agent's.
     setReaderLabel(Readers::readerLabel(*reader));
-    bindCard(reader->card());
+    // A card the agent is still resolving is not bound: its capabilities are
+    // not judged yet, so the window rests on NoCard (never NotManageable) until
+    // the end of the resolution reaches it as cardChanged and refreshes.
+    bindCard(Readers::resolvedCard(*reader));
     classify();
 }
 

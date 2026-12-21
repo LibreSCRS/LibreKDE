@@ -15,8 +15,19 @@
 
 namespace LibreKDE::Readers {
 
+/// @brief The card @p reader holds, if the agent has finished resolving it;
+///        `nullptr` for an empty reader AND while the card is still being
+///        resolved (`AgentCard::isResolving()`). Until then the agent has
+///        judged neither its capabilities nor what reads it, so no surface
+///        selects, lists or judges it: a card that is still being read is
+///        "a card is here", never "an unknown card". The end of resolution
+///        reaches every host as `AgentClient::cardChanged(cardId)`, where it
+///        asks again.
+[[nodiscard]] LibreSCRS::AgentClient::AgentCard* resolvedCard(const LibreSCRS::AgentClient::AgentReader& reader);
+
 /// @brief The first reader (in the client's id-sorted order) holding a
-///        resolvable card — the "obvious card" every unbound surface manages.
+///        resolved card (`resolvedCard()`) — the "obvious card" every unbound
+///        surface manages.
 [[nodiscard]] LibreSCRS::AgentClient::AgentReader* firstReaderWithCard(LibreSCRS::AgentClient::AgentClient& client);
 
 /// @brief The label a reader is shown under: the agent's model for it, with

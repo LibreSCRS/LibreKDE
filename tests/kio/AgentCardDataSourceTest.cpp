@@ -73,6 +73,16 @@ void pullCardMidRead(Harness& h)
     QTimer::singleShot(0, [&h]() { h.setCardPresent(false); });
 }
 
+// The agent's single announcement that it has finished resolving the card: the
+// capabilities it judged and the end of resolution, in one change.
+void finishResolution(Harness& h, unsigned capabilities)
+{
+    h.setCardCapabilitiesSilently(capabilities);
+    h.setCardResolutionSilently(QStringLiteral("resolved"));
+    h.emitCardPropertiesChanged(QVariantMap{{QStringLiteral("Capabilities"), QVariant::fromValue(capabilities)},
+                                            {QStringLiteral("Resolution"), QStringLiteral("resolved")}});
+}
+
 } // namespace
 
 TEST(AgentCardDataSource, ReadIdentityCardRemovedMidReadReturnsCleanlyNoUaf)
@@ -146,6 +156,56 @@ TEST(AgentCardDataSource, ListedReaderCarriesTheAgentsLabelBesideItsName)
         return listed.size() == 1 && listed.first().readerLabel == QStringLiteral("OMNIKEY 5422 (4569) — contactless");
     }));
     EXPECT_EQ(listed.first().readerName, raw);
+}
+
+// `ls card:/` while the agent is still resolving the card waits for it, and
+// lists the card with the capabilities the agent judged — never with the empty
+// set it has before that.
+TEST(AgentCardDataSource, ListsAfterResolved)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = 0;
+    cfg.resolution = QStringLiteral("resolving");
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    Client::AgentClient client;
+    ASSERT_NE(client.card(h.cardPath()), nullptr);
+    ASSERT_TRUE(client.card(h.cardPath())->isResolving());
+
+    AgentCardDataSource source(client, 5000);
+    QTimer::singleShot(150, [&h]() { finishResolution(h, Client::Cap::IdentityData | Client::Cap::Pki); });
+    QElapsedTimer t;
+    t.start();
+    const QList<CardPresence> listed = source.listReadersWithCards();
+    ASSERT_EQ(listed.size(), 1) << "the card is listed once the agent has finished it";
+    EXPECT_EQ(listed.first().capabilities, Client::Cap::IdentityData | Client::Cap::Pki);
+    EXPECT_LT(t.elapsed(), 4000) << "the wait ends when the resolution does, not at its bound";
+}
+
+// A card the agent has not finished within the bound is left out of that
+// listing (never listed as an unknown card); the next listing, after the agent
+// finishes, has it.
+TEST(AgentCardDataSource, OmitsACardStillResolvingAtTimeout)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = 0;
+    cfg.resolution = QStringLiteral("resolving");
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    Client::AgentClient client;
+    ASSERT_NE(client.card(h.cardPath()), nullptr);
+
+    AgentCardDataSource source(client, 300);
+    QElapsedTimer t;
+    t.start();
+    EXPECT_TRUE(source.listReadersWithCards().isEmpty()) << "a card still being resolved is not listed";
+    const qint64 waited = t.elapsed();
+    EXPECT_GE(waited, 250) << "the listing waited for the resolution";
+    EXPECT_LT(waited, 2000) << "and no longer than its bound";
+
+    finishResolution(h, Client::Cap::IdentityData);
+    ASSERT_TRUE(waitFor([&]() { return !client.card(h.cardPath())->isResolving(); }));
+    const QList<CardPresence> listed = source.listReadersWithCards();
+    ASSERT_EQ(listed.size(), 1);
+    EXPECT_EQ(listed.first().capabilities, Client::Cap::IdentityData);
 }
 
 // ============================================================================

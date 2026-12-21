@@ -96,9 +96,9 @@ class SmartCardHandler : public QObject
     Q_PROPERTY(bool agentStarting READ agentStarting NOTIFY agentStartingChanged)
     /// True in State::NoCard when a reader in scope physically reports a card
     /// (`Reader1.HasCard`) but no resolved `Card1` is available for it yet — the
-    /// agent's deferred-publish window (it exports the card only after a worker
-    /// resolves its capabilities, since the identity plugins ship empty ATR
-    /// tables), or a genuinely dropped `InterfacesAdded`. Lets the QML say
+    /// agent is still resolving the card (its capabilities and what reads it
+    /// are not judged until then) or has not exported it yet, or a genuinely
+    /// dropped `InterfacesAdded`. Lets the QML say
     /// "detecting a card" instead of "insert a card" while one is actually
     /// seated, so a normal startup transient is never mistaken for "no card".
     Q_PROPERTY(bool cardDetected READ cardDetected NOTIFY cardDetectedChanged)
@@ -181,7 +181,7 @@ class SmartCardHandler : public QObject
     /// Friendly Names of ALL readers the agent currently reports (present, with
     /// or without a card), sorted-path order — the config chooser's source.
     Q_PROPERTY(QStringList availableReaderNames READ availableReaderNames NOTIFY availableReaderNamesChanged)
-    /// Friendly Names of the readers that currently hold a resolvable card,
+    /// Friendly Names of the readers that currently hold a resolved card,
     /// sorted-path order — the master list for the Auto multi-card view.
     Q_PROPERTY(QStringList readersWithCards READ readersWithCards NOTIFY readersWithCardsChanged)
     /// Whether this widget's content is currently VISIBLE (main.qml binds it to
@@ -644,8 +644,8 @@ private:
     /// choose reports a card — the bound-name entry while it is listed, else any
     /// same-unit re-enumeration candidate; in Auto mode, whether ANY reader
     /// reports a card. Called only from the card-less (NoCard) refresh branch,
-    /// where a present card necessarily means the agent has not yet exported a
-    /// resolvable `Card1` for it (else `pickActiveReader` would have returned a
+    /// where a present card necessarily means the agent has not yet finished
+    /// (or exported) its `Card1` (else `pickActiveReader` would have returned a
     /// card).
     [[nodiscard]] bool computeCardDetected() const;
     [[nodiscard]] static QString locateLibreCelik();
@@ -720,7 +720,7 @@ private:
     bool m_boundReaderPresent = false;            // bound reader currently on the bus (in the roster)
     QString m_selectedReaderName;                 // Auto-mode transient master-detail pick
     QStringList m_availableReaderNames;           // config chooser source (all readers)
-    QStringList m_readersWithCards;               // master list (readers holding a card)
+    QStringList m_readersWithCards;               // master list (readers holding a resolved card)
     QHash<QString, QString> m_readerDisplayNames; // raw reader name -> label (from the agent)
 };
 

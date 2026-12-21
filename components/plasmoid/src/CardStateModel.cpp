@@ -22,9 +22,12 @@ CardStateModel::State CardStateModel::fromUiState(Client::UiState ui)
         return State::Hybrid;
     case Client::UiState::UnknownCard:
         return State::UnknownCard;
+    case Client::UiState::Resolving:
+        // A card is here but not judged yet: the card-less state, which with a
+        // seated card says it is detecting one.
+        return State::NoCard;
     case Client::UiState::None:
     case Client::UiState::Error:
-    case Client::UiState::Resolving:
         return State::Error;
     }
     return State::Error;

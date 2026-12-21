@@ -66,6 +66,15 @@ TEST(CardStateModelFromUiState, LifecycleStatesPassThrough)
     EXPECT_EQ(CardStateModel::fromUiState(UiState::None), CardStateModel::State::Error);
 }
 
+// A card the agent is still resolving is "a card is here" — the plasmoid's
+// card-less state, which with a seated card says it is detecting one — and
+// never the unknown-card or error verdict, which only a finished resolution
+// may reach.
+TEST(CardStateModel, ResolvingMapsToNoCard)
+{
+    EXPECT_EQ(CardStateModel::fromUiState(UiState::Resolving), CardStateModel::State::NoCard);
+}
+
 TEST(CardStateModelFromUiState, UnknownCardPassesThrough)
 {
     EXPECT_EQ(CardStateModel::fromUiState(UiState::UnknownCard), CardStateModel::State::UnknownCard);

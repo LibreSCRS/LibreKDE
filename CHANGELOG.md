@@ -95,6 +95,15 @@ every entry below describes a change to what you get by building from source.
 
 ### Changed
 
+- **A card the agent is still reading says "Detecting a card…".** The agent
+  now announces a card as soon as it is inserted and finishes resolving it
+  afterwards. Until it has, the widget shows the seated card it is detecting
+  — never "unknown card" or an error — and gives it no chip in the multi-card
+  list; the credentials window waits on its card-less state and never calls
+  the card "not manageable"; `ls card:/` waits for the card, up to the usual
+  stall bound, and leaves out one still not finished. Each judges the card
+  once, when the agent finishes it.
+
 - Building the agent client library from source along with this build is now
   `-DLIBRESCRS_AGENT_FROM_SOURCE=ON`, the switch every LibreSCRS repository
   uses; `-DLIBREKDE_FETCH_AGENT` is gone.

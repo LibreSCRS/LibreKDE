@@ -45,7 +45,9 @@ public:
     /// Map the agent client's coarse `UiState` onto the plasmoid's `State`.
     /// `UnknownCard` (an empty capability set, produced by `resolveCardState`)
     /// passes through; `None` (an ancillary-only set) collapses to `Error`;
-    /// `NoCard`/`PreAuthRequired`/`Error` pass through unchanged.
+    /// `NoCard`/`PreAuthRequired`/`Error` pass through unchanged. `Resolving`
+    /// maps to `NoCard`: the card is still being resolved, and the handler
+    /// does not select it.
     [[nodiscard]] static State fromUiState(LibreSCRS::AgentClient::UiState ui);
 };
 

@@ -62,12 +62,12 @@ namespace {
 // function of the client's deterministic `readers()` view, name-keyed for the
 // master-detail chips, so only this component carries it.
 
-/// The first reader of the given friendly @p name that holds a resolvable card.
+/// The first reader of the given friendly @p name that holds a resolved card.
 /// Two identically-named readers collide on the first match.
 Client::AgentReader* readerWithCardByName(Client::AgentClient& client, const QString& name)
 {
     for (Client::AgentReader* reader : client.readers()) {
-        if (reader != nullptr && reader->name() == name && reader->card() != nullptr) {
+        if (reader != nullptr && reader->name() == name && Readers::resolvedCard(*reader) != nullptr) {
             return reader;
         }
     }
@@ -151,9 +151,10 @@ void SmartCardHandler::refresh()
         setReaderName(m_boundReaderName);
         setCardLabel({});
         setError({});
-        // A reader may physically report a card here even though no resolvable
-        // Card1 exists yet (the agent's deferred-publish window): flag it so the
-        // QML says "detecting a card" rather than "insert a card".
+        // A reader may physically report a card here even though no resolved
+        // Card1 exists for it yet (the agent is still resolving it, or has not
+        // exported it yet): flag it so the QML says "detecting a card" rather
+        // than "insert a card".
         setCardDetected(computeCardDetected());
         m_identityRead = false;
         transitionTo(CardStateModel::State::NoCard);
@@ -163,7 +164,7 @@ void SmartCardHandler::refresh()
 
     setCardDetected(false);
     setReaderName(reader->name());
-    bindCard(reader->card());
+    bindCard(Readers::resolvedCard(*reader)); // pickActiveReader() chose it for its resolved card
     classifyActiveCard();
     // The displayed reader is an INPUT to the sign surfaces, so a re-target
     // moves them even though no sign started or finished.
@@ -183,7 +184,7 @@ void SmartCardHandler::updateReaderRosters()
     for (Client::AgentReader* reader : readers) {
         all.append(reader->name());
         labels.insert(reader->name(), Readers::readerLabel(*reader));
-        if (reader->card() != nullptr) {
+        if (Readers::resolvedCard(*reader) != nullptr) {
             withCards.append(reader->name());
         }
     }
@@ -264,7 +265,7 @@ Client::AgentReader* SmartCardHandler::pickActiveReader()
             }
         }
         for (Client::AgentReader* reader : readers) {
-            if (sameReaderUnit(m_boundReaderName, reader->name()) && reader->card() != nullptr) {
+            if (sameReaderUnit(m_boundReaderName, reader->name()) && Readers::resolvedCard(*reader) != nullptr) {
                 return reader;
             }
         }
@@ -283,10 +284,10 @@ Client::AgentReader* SmartCardHandler::pickActiveReader()
 bool SmartCardHandler::computeCardDetected() const
 {
     // Reached only from the card-less refresh branch, so pickActiveReader()
-    // found no reader holding a RESOLVABLE card. A reader that nonetheless
-    // reports HasCard() therefore has a card the agent has not yet exported a
-    // Card1 for (the deferred-publish window) — genuinely "a card is here, being
-    // read", not "no card".
+    // found no reader holding a RESOLVED card. A reader that nonetheless
+    // reports HasCard() therefore has a card whose Card1 is still being
+    // resolved (or not exported yet) — genuinely "a card is here, being read",
+    // not "no card".
     if (!m_boundReaderName.isEmpty()) {
         // Bound mode: answer for the SAME entry pickActiveReader() would
         // choose. While the bound name is listed, only THAT reader's slot
@@ -441,11 +442,10 @@ void SmartCardHandler::classifyActiveCard()
     // fromUiState maps the result onto the plasmoid's State. (When
     // PreAuthRequired we also clear the label, matching the previous behaviour.)
     const bool unlockPending = Client::preReadUnlockRequired(m_card->preReadAuth()) && !m_identityRead;
-    const Client::UiState ui =
-        unlockPending ? Client::UiState::PreAuthRequired
-                      : Client::resolveCardState(Client::capabilityBits(m_card->capabilities()),
-                                                 Client::PreReadAuth::None, /*present=*/true, m_identityRead,
-                                                 /*resolving=*/false);
+    const Client::UiState ui = unlockPending ? Client::UiState::PreAuthRequired
+                                             : Client::resolveCardState(Client::capabilityBits(m_card->capabilities()),
+                                                                        Client::PreReadAuth::None, /*present=*/true,
+                                                                        m_identityRead, m_card->isResolving());
     if (ui == Client::UiState::PreAuthRequired) {
         setCardLabel({});
     }

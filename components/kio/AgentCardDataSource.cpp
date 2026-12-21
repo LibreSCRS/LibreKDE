@@ -6,6 +6,7 @@
 #include "ErrorText.h"
 #include "IdentityRows.h" // LibreKDE::localizedFieldLabel
 #include "Readers.h"
+#include "kio_log_categories.h"
 
 #include <LibreSCRS/AgentClient/AgentCapabilities.h>
 #include <LibreSCRS/AgentClient/AgentCard.h>
@@ -18,6 +19,8 @@
 
 #include <QEventLoop>
 #include <QPointer>
+#include <QSet>
+#include <QTimer>
 
 #include <functional>
 #include <memory>
@@ -170,6 +173,41 @@ bool driveToFinished(Client::AgentOperation* op, int opStallTimeoutMs, const Loo
     return finished || op->isFinished();
 }
 
+/// @brief Wait, on a scoped QEventLoop, until none of @p cardIds is still being
+///        resolved by the agent (finished, or gone), for at most @p timeoutMs.
+///
+/// The same shape as driveToFinished: the end of a card's resolution reaches
+/// the client as `cardChanged(cardId)`, wired as the loop's exit, and the state
+/// is checked again AFTER that wiring, so an end that arrived in between is
+/// not waited for. The bound is the same stall bound the reads use.
+void waitForResolution(Client::AgentClient& client, const QSet<QString>& cardIds, int timeoutMs)
+{
+    const auto settled = [&client, &cardIds]() {
+        for (const QString& id : cardIds) {
+            const Client::AgentCard* card = client.card(id);
+            if (card != nullptr && card->isResolving()) {
+                return false;
+            }
+        }
+        return true;
+    };
+    QEventLoop loop;
+    QObject::connect(&client, &Client::AgentClient::cardChanged, &loop,
+                     [&cardIds, &settled, &loop](const QString& objectId) {
+                         if (cardIds.contains(objectId) && settled()) {
+                             loop.quit();
+                         }
+                     });
+    // A lost agent ends every card at once.
+    QObject::connect(&client, &Client::AgentClient::availabilityChanged, &loop, [&loop](bool) { loop.quit(); });
+    QTimer::singleShot(timeoutMs, &loop, &QEventLoop::quit);
+    // Re-check after wiring, as driveToFinished does.
+    if (settled()) {
+        return;
+    }
+    loop.exec();
+}
+
 } // namespace
 
 AgentCardDataSource::AgentCardDataSource(Client::AgentClient& client)
@@ -189,7 +227,23 @@ Client::AgentState AgentCardDataSource::agentState() const
 
 QList<CardPresence> AgentCardDataSource::listReadersWithCards()
 {
-    // Zero card I/O: purely the client's own registry.
+    // Zero card I/O: purely the client's own registry. A card the agent is
+    // still resolving has no capabilities yet, and listing it now would show
+    // it as an unknown card; the listing waits for it instead, bounded by the
+    // stall bound the reads use.
+    QSet<QString> resolving;
+    for (Client::AgentReader* reader : m_client.readers()) {
+        if (reader == nullptr || !reader->hasCard()) {
+            continue;
+        }
+        if (const Client::AgentCard* card = m_client.card(reader->cardId()); card != nullptr && card->isResolving()) {
+            resolving.insert(card->id());
+        }
+    }
+    if (!resolving.isEmpty()) {
+        waitForResolution(m_client, resolving, m_opStallTimeoutMs);
+    }
+
     QList<CardPresence> out;
     const QList<Client::AgentReader*> readers = m_client.readers();
     for (Client::AgentReader* reader : readers) {
@@ -198,6 +252,13 @@ QList<CardPresence> AgentCardDataSource::listReadersWithCards()
         }
         Client::AgentCard* card = m_client.card(reader->cardId());
         if (card == nullptr) {
+            continue;
+        }
+        if (card->isResolving()) {
+            // Still not finished at the bound: left out of THIS listing, never
+            // listed as unknown. The next listing asks again.
+            qCInfo(LibreKDE::Kio::Logging)
+                << "card in" << reader->name() << "still being resolved; not listed this time";
             continue;
         }
         CardPresence p;

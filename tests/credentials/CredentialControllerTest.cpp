@@ -1440,6 +1440,39 @@ TEST(CredentialController, ANewBindingReapsTheKeyReadAndForgetsTheKeys)
     }
 }
 
+// A window bound to a reader whose card the agent is still resolving waits on
+// the card-less state: the card's capabilities are not judged yet, so it is
+// never "not manageable". The end of the resolution is what lets it list.
+TEST(CredentialController, BoundReaderWithAResolvingCardIsNoCardNeverNotManageable)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = 0;
+    cfg.resolution = QStringLiteral("resolving");
+    cfg.holdOperations = true; // the listing stays open, so Loading is observable
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    Credentials::CredentialController ctl(client);
+    QList<int> states;
+    QObject::connect(&ctl, &Credentials::CredentialController::stateChanged, &ctl,
+                     [&states, &ctl]() { states.append(ctl.state()); });
+    ctl.bindReader(h.readerPath());
+    settle(200);
+    EXPECT_EQ(ctl.state(), int(ControllerState::NoCard)) << "a card still being resolved is not judged yet";
+    EXPECT_EQ(h.operationCount(), 0) << "nothing is asked of a card the agent has not finished";
+
+    const unsigned caps = Client::Cap::PinManagement;
+    h.setCardCapabilitiesSilently(caps);
+    h.setCardResolutionSilently(QStringLiteral("resolved"));
+    h.emitCardPropertiesChanged(QVariantMap{{QStringLiteral("Capabilities"), QVariant::fromValue(caps)},
+                                            {QStringLiteral("Resolution"), QStringLiteral("resolved")}});
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(ControllerState::Loading); }))
+        << "the end of the resolution must reach the window, which then lists the card";
+    EXPECT_FALSE(states.contains(int(ControllerState::NotManageable))) << "never judged before the agent finished";
+    h.releaseOperations();
+}
+
 // A capability desync — the client's cached card capabilities still advertise
 // PinManagement while the agent refuses ListCredentials at entry
 // (UnsupportedOnThisCard) — must land on ReadFailed, exercised against a real

@@ -14,9 +14,9 @@ ColumnLayout {
     Kirigami.PlaceholderMessage {
         Layout.alignment: Qt.AlignCenter
         Layout.fillWidth: true
-        // Four cases: a card is physically seated but the agent has not yet
-        // published a resolvable card for it (the deferred-publish window — a
-        // card IS present, so never say "insert one"); a widget bound to a
+        // Four cases: a card is physically seated but the agent is still
+        // resolving it (or has not exported it yet) — a card IS present, so
+        // never say "insert one"; a widget bound to a
         // reader that is present but card-less (insert one); a widget bound to a
         // reader that is NOT on the bus (unplugged or its arrival was missed — a
         // refresh cannot conjure it back, so say so honestly rather than

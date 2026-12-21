@@ -90,6 +90,16 @@ QByteArray tinyPngBytes()
     return bytes;
 }
 
+// The agent's single announcement that it has finished resolving the card: the
+// capabilities it judged and the end of resolution, in one change.
+void finishResolution(Harness& h, unsigned capabilities)
+{
+    h.setCardCapabilitiesSilently(capabilities);
+    h.setCardResolutionSilently(QStringLiteral("resolved"));
+    h.emitCardPropertiesChanged(QVariantMap{{QStringLiteral("Capabilities"), QVariant::fromValue(capabilities)},
+                                            {QStringLiteral("Resolution"), QStringLiteral("resolved")}});
+}
+
 } // namespace
 
 // readerSerialKey: the stable bound-reader identity (the parenthesized unit
@@ -301,6 +311,66 @@ TEST(SmartCardHandler, CardDetectedDuringDeferredPublishThenRefreshResolves)
     ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::Hybrid); }))
         << "requestRefresh must recover the card via GetManagedObjects";
     EXPECT_FALSE(handler->cardDetected());
+}
+
+// The agent publishes the card while it is still resolving it, before it has
+// judged its capabilities. The widget treats that as the seated card it is
+// detecting — never as an unknown card or an error, which a zero capability set
+// would otherwise read as — and judges it once, when the resolution ends.
+TEST(SmartCardHandler, AResolvingCardIsDetectedNotUnknown)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = 0;
+    cfg.resolution = QStringLiteral("resolving");
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto handler = makeHandler(h);
+    QList<int> states;
+    QObject::connect(handler.get(), &SmartCardHandler::stateChanged, handler.get(),
+                     [&states, &handler]() { states.append(handler->state()); });
+    ASSERT_TRUE(waitFor([&]() { return handler->cardDetected(); }))
+        << "a card that is still being resolved is a card that is here";
+    // Long enough for a stray verdict on the unresolved card to land.
+    waitFor([]() { return false; }, 200);
+    EXPECT_EQ(handler->state(), static_cast<int>(State::NoCard));
+    EXPECT_TRUE(handler->cardDetected());
+
+    finishResolution(h, Client::Cap::IdentityData | Client::Cap::Pki);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::Hybrid); }))
+        << "the end of the resolution must reach the widget, which then judges the card";
+    EXPECT_FALSE(handler->cardDetected());
+    EXPECT_FALSE(states.contains(static_cast<int>(State::UnknownCard))) << "never judged before the agent finished";
+    EXPECT_FALSE(states.contains(static_cast<int>(State::Error)));
+}
+
+// A second card still being resolved makes no chip in the multi-card list and
+// does not take the widget away from the card it shows; it joins the list when
+// the agent finishes it.
+TEST(SmartCardHandler, AResolvingCardMakesNoReaderChip)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = 0;
+    cfg.resolution = QStringLiteral("resolving"); // reader "Fake": still resolving
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto handler = makeHandler(h);
+    ASSERT_TRUE(waitFor([&]() { return handler->cardDetected(); }));
+
+    // Reader "Fake2" arrives holding a card the agent has already resolved.
+    h.emitReaderArrivesEmpty();
+    waitFor([]() { return false; }, 50);
+    h.emitArrivedReaderCardAdded(Client::Cap::IdentityData | Client::Cap::Pki);
+    waitFor([]() { return false; }, 50);
+    h.emitArrivedReaderHasCard();
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::Hybrid); }));
+    EXPECT_EQ(handler->readerName(), QStringLiteral("Fake2")) << "the resolved card is the one shown";
+    EXPECT_EQ(handler->readersWithCards(), QStringList{QStringLiteral("Fake2")})
+        << "the card still being resolved has no chip yet";
+
+    finishResolution(h, Client::Cap::IdentityData);
+    ASSERT_TRUE(waitFor([&]() { return handler->readersWithCards().size() == 2; }))
+        << "the end of the resolution gives that reader its chip";
+    EXPECT_TRUE(handler->readersWithCards().contains(QStringLiteral("Fake")));
 }
 
 // The reported field scenario: a second reader is hot-plugged but the client's

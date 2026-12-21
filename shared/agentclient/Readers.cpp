@@ -2,14 +2,22 @@
 // SPDX-FileCopyrightText: 2026 hirashix0
 #include "Readers.h"
 
+#include <LibreSCRS/AgentClient/AgentCard.h>
+
 #include <KLocalizedString>
 
 namespace LibreKDE::Readers {
 
+LibreSCRS::AgentClient::AgentCard* resolvedCard(const LibreSCRS::AgentClient::AgentReader& reader)
+{
+    LibreSCRS::AgentClient::AgentCard* card = reader.card();
+    return card != nullptr && !card->isResolving() ? card : nullptr;
+}
+
 LibreSCRS::AgentClient::AgentReader* firstReaderWithCard(LibreSCRS::AgentClient::AgentClient& client)
 {
     for (LibreSCRS::AgentClient::AgentReader* reader : client.readers()) {
-        if (reader != nullptr && reader->card() != nullptr) {
+        if (reader != nullptr && resolvedCard(*reader) != nullptr) {
             return reader;
         }
     }
