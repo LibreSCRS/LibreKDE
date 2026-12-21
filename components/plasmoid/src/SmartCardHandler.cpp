@@ -444,7 +444,8 @@ void SmartCardHandler::classifyActiveCard()
     const Client::UiState ui =
         unlockPending ? Client::UiState::PreAuthRequired
                       : Client::resolveCardState(Client::capabilityBits(m_card->capabilities()),
-                                                 Client::PreReadAuth::None, /*present=*/true, m_identityRead);
+                                                 Client::PreReadAuth::None, /*present=*/true, m_identityRead,
+                                                 /*resolving=*/false);
     if (ui == Client::UiState::PreAuthRequired) {
         setCardLabel({});
     }

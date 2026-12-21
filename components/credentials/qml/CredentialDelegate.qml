@@ -33,9 +33,9 @@ Kirigami.AbstractCard {
     id: delegate
 
     // The row's model object (roles: kindName / stateName / state / counters /
-    // guidance / canChange / unblockable / activatable / keyActivatable /
-    // keyActivationPending / id) is injected by the ListView; the controller is
-    // bound per-instance by the Dashboard.
+    // guidance / canChange / unblockable / activatable / activationKeys / id) is
+    // injected by the ListView; the controller is bound per-instance by the
+    // Dashboard.
     required property var model
     required property var controller
 
@@ -46,7 +46,7 @@ Kirigami.AbstractCard {
     // with buttons instead of collapsing a footer to zero height.
     readonly property bool hasAction: delegate.model.canChange || delegate.model.unblockable
                                       || delegate.model.activatable
-                                      || (delegate.model.keyActivatable && delegate.model.keyActivationPending)
+                                      || delegate.model.activationKeys.length > 0
 
     contentItem: Item {
         implicitWidth: body.implicitWidth
@@ -141,6 +141,13 @@ Kirigami.AbstractCard {
             // actionless PUK adds no phantom space. Each button is still gated
             // STRICTLY on its own per-record capability role.
             RowLayout {
+                id: actionRow
+
+                // Inside the Repeater below, the card's id would shadow the
+                // Repeater's own `delegate` property; these hand it what it needs.
+                readonly property var activationKeys: delegate.model.activationKeys
+                readonly property var controller: delegate.controller
+
                 Layout.fillWidth: true
                 visible: delegate.hasAction
                 spacing: Kirigami.Units.smallSpacing
@@ -180,18 +187,34 @@ Kirigami.AbstractCard {
                     Accessible.description: i18nc("@info:whatsthis activate transport PIN button",
                                                   "Activates this transport PIN via the secure prompt.")
                 }
-                QQC2.Button {
-                    text: i18nc("@action:button activate the on-card signing key", "Activate signing key")
-                    icon.name: "application-certificate"
-                    // The standalone recovery button needs the key to still be
-                    // pending — key_activatable alone would offer a no-op re-activation.
-                    visible: delegate.model.keyActivatable && delegate.model.keyActivationPending
-                    onClicked: delegate.controller.activateSigningKey(delegate.model.id)
+                // One button per key this PIN offers to activate on its own,
+                // named by the key's card label (the generic wording for a key
+                // without one). The list holds only keys on offer, so a button
+                // is either there or not — never a disabled one.
+                Repeater {
+                    model: actionRow.activationKeys
+                    delegate: QQC2.Button {
+                        id: keyButton
 
-                    Accessible.role: Accessible.Button
-                    Accessible.name: text
-                    Accessible.description: i18nc("@info:whatsthis activate signing key button",
-                                                  "Activates the card's signing key.")
+                        required property var modelData
+                        readonly property bool named: keyButton.modelData.label.length > 0
+
+                        text: keyButton.named ? i18nc("@action:button activate a named key on the card",
+                                                      "Activate key “%1”", keyButton.modelData.label)
+                                              : i18nc("@action:button activate the on-card signing key",
+                                                      "Activate signing key")
+                        icon.name: "application-certificate"
+                        onClicked: actionRow.controller.activateSigningKey(keyButton.modelData.identity)
+
+                        Accessible.role: Accessible.Button
+                        Accessible.name: text
+                        Accessible.description: keyButton.named
+                                                ? i18nc("@info:whatsthis activate a named key button",
+                                                        "Activates the key “%1” on the card.",
+                                                        keyButton.modelData.label)
+                                                : i18nc("@info:whatsthis activate signing key button",
+                                                        "Activates the card's signing key.")
+                    }
                 }
             }
         }

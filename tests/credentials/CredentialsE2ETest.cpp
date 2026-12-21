@@ -72,8 +72,8 @@ QVariantMap pukRecord()
 // controller reaches Ready with both rows. A successful Change PIN then runs
 // (Working → non-error Result) and MUST re-list (the agent
 // invalidates its listing cache on any mutation that reached the card). Assert the
-// AGENT minted exactly three operations end to end — list + manage + re-list — and
-// that the re-list repopulated the dashboard.
+// AGENT minted exactly four operations end to end — list + key read + manage +
+// re-list — and that the re-list repopulated the dashboard.
 TEST(CredentialsE2E, ListChangePinOkResultThenMandatoryRelist)
 {
     FakeAgent::Config cfg;
@@ -94,15 +94,16 @@ TEST(CredentialsE2E, ListChangePinOkResultThenMandatoryRelist)
     EXPECT_EQ(ctl.credentials()->rowCount(), 2);
     EXPECT_EQ(ctl.credentials()->data(ctl.credentials()->index(0, 0), Credentials::CredentialModel::IdRole).toString(),
               QStringLiteral("user:0x86"));
-    EXPECT_EQ(h.operationCount(), 1) << "exactly one ListCredentials op on entry (the list)";
+    EXPECT_EQ(h.operationCount(), 2) << "exactly one ListCredentials op on entry + the one key read";
 
     // The Change verb enters Working synchronously (the agent's secure prompter
     // collects the PIN — the window holds no secret).
     ctl.changePin(QStringLiteral("user:0x86"));
     EXPECT_EQ(ctl.state(), int(State::Working)) << "the verb enters Working synchronously";
 
-    // list(1) + manage(1) + mandatory re-list(1) == 3 ops minted end to end.
-    ASSERT_TRUE(waitFor([&]() { return h.operationCount() == 3; }))
+    // list(1) + key read(1) + manage(1) + mandatory re-list(1) == 4 ops minted end
+    // to end; the re-list after a change that named no key reads no keys.
+    ASSERT_TRUE(waitFor([&]() { return h.operationCount() == 4; }))
         << "a mutation that reached the card must re-list before offering another action";
     EXPECT_FALSE(ctl.resultIsError()) << "a successful change is a non-error result";
     EXPECT_FALSE(ctl.resultMessage().isEmpty()) << "the neutral \"Done.\" banner is shown";
@@ -110,7 +111,7 @@ TEST(CredentialsE2E, ListChangePinOkResultThenMandatoryRelist)
     // The fresh re-list repopulates the model and settles the dashboard back to Ready.
     ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
     EXPECT_EQ(ctl.credentials()->rowCount(), 2) << "the mandatory re-list repopulated the dashboard";
-    EXPECT_EQ(h.operationCount(), 3) << "no extra ops beyond list + manage + re-list";
+    EXPECT_EQ(h.operationCount(), 4) << "no extra ops beyond list + key read + manage + re-list";
 }
 
 // Scenario 2 — a wrong PIN is a soft-fail: the op may finish with an Ok terminal
@@ -134,7 +135,7 @@ TEST(CredentialsE2E, ChangePinInvalidPinSurfacesAttributedError)
     ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
     ASSERT_EQ(ctl.credentials()->rowCount(), 1);
 
-    const int opsBefore = h.operationCount(); // the initial ListCredentials == 1
+    const int opsBefore = h.operationCount(); // == 2: list + the one key read
 
     // The next mutation presents a wrong PIN with a single retry remaining. The
     // terminal stays Ok (finalStatus 0) so the assertion proves the controller reads
@@ -183,7 +184,7 @@ TEST(CredentialsE2E, ManageRefusedUnknownCredentialAutoRelistsNeutrally)
     ctl.bindReader(h.readerPath());
     ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
 
-    const int opsBefore = h.operationCount(); // the initial ListCredentials == 1
+    const int opsBefore = h.operationCount(); // == 2: list + the one key read
     ctl.changePin(QStringLiteral("user:stale"));
     EXPECT_EQ(ctl.state(), int(State::Working)) << "the verb enters Working before its refusal lands";
 

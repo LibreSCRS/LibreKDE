@@ -24,6 +24,7 @@ CardStateModel::State CardStateModel::fromUiState(Client::UiState ui)
         return State::UnknownCard;
     case Client::UiState::None:
     case Client::UiState::Error:
+    case Client::UiState::Resolving:
         return State::Error;
     }
     return State::Error;
@@ -35,8 +36,8 @@ CardStateModel::State CardStateModel::classify(std::uint32_t capabilities)
     // the grouping + promotion here: a present card with no pre-read unlock and
     // identity not yet read resolves exactly to the coarse capability surface
     // (UnknownCard for an empty set, Error for an ancillary-only one).
-    return fromUiState(
-        Client::resolveCardState(capabilities, Client::PreReadAuth::None, /*present=*/true, /*identityRead=*/false));
+    return fromUiState(Client::resolveCardState(capabilities, Client::PreReadAuth::None, /*present=*/true,
+                                                /*identityRead=*/false, /*resolving=*/false));
 }
 
 } // namespace LibreKDE::Plasmoid

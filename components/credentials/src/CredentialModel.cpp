@@ -6,6 +6,12 @@
 
 #include <KLocalizedString>
 
+#include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <utility>
+
 namespace LibreKDE::Credentials {
 
 // Short local spelling for the agent client library, which owns the credential
@@ -45,20 +51,72 @@ QString countersText(const Client::CredentialRecord& r)
     return parts.join(QStringLiteral(" · "));
 }
 
+// The keys a PIN guards: the known keys whose identity the record protects, in
+// `protects` order; an identity the read does not describe is skipped. Empty
+// while the keys are unknown.
+QList<Client::KeyInfo> keysOfPin(const Client::CredentialRecord& r, const std::optional<QList<Client::KeyInfo>>& keys)
+{
+    QList<Client::KeyInfo> out;
+    if (!keys) {
+        return out;
+    }
+    for (const QByteArray& identity : r.protects) {
+        for (const Client::KeyInfo& key : *keys) {
+            if (key.keyIdentity == identity) {
+                out.append(key);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+// A key is on offer when the card says it still awaits activation AND the agent
+// can activate it.
+bool onOffer(const Client::KeyInfo& key)
+{
+    return key.activationPending && key.activatable;
+}
+
+// The keys a PIN offers to activate on their own: its keys on offer, unless the
+// PIN is still in its transport state (its own Activate step is the way then).
+QList<Client::KeyInfo> keysOnOffer(const Client::CredentialRecord& r, const std::optional<QList<Client::KeyInfo>>& keys)
+{
+    QList<Client::KeyInfo> out;
+    if (r.state == Client::CredentialState::Transport) {
+        return out;
+    }
+    for (const Client::KeyInfo& key : keysOfPin(r, keys)) {
+        if (onOffer(key)) {
+            out.append(key);
+        }
+    }
+    return out;
+}
+
 // The guidance line for a record's current state: the blocked-recovery text when
-// blocked, the key-activation text when a signing key still needs bringing up,
-// else empty (the delegate hides the line). Both resolve through
+// blocked; else the guidance of each known key of the PIN that awaits an
+// activation the agent cannot perform (a key without guidance adds nothing);
+// else empty (the delegate hides the line). Every line resolves through
 // CredentialText::guidance, which prefers a shipped translation of the agent's
 // frozen key and falls back to the agent's English string.
-QString guidanceText(const Client::CredentialRecord& r)
+QString guidanceText(const Client::CredentialRecord& r, const std::optional<QList<Client::KeyInfo>>& keys)
 {
     if (r.state == Client::CredentialState::Blocked) {
         return LibreKDE::CredentialText::guidance(r.blockedGuidanceKey, r.blockedGuidanceFallback);
     }
-    if (r.keyActivationPending) {
-        return LibreKDE::CredentialText::guidance(r.keyActivationGuidanceKey, r.keyActivationGuidanceFallback);
+    QStringList lines;
+    for (const Client::KeyInfo& key : keysOfPin(r, keys)) {
+        if (!key.activationPending || key.activatable) {
+            continue;
+        }
+        const QString line =
+            LibreKDE::CredentialText::guidance(key.activationGuidanceKey, key.activationGuidanceFallback);
+        if (!line.isEmpty() && !lines.contains(line)) {
+            lines.append(line);
+        }
     }
-    return {};
+    return lines.join(QLatin1Char('\n'));
 }
 
 } // namespace
@@ -95,17 +153,21 @@ QVariant CredentialModel::data(const QModelIndex& index, int role) const
     case CountersRole:
         return countersText(r);
     case GuidanceRole:
-        return guidanceText(r);
+        return guidanceText(r, m_keys);
     case CanChangeRole:
         return r.canChange;
     case UnblockableRole:
         return r.unblockable;
     case ActivatableRole:
         return r.activatable;
-    case KeyActivatableRole:
-        return r.keyActivatable;
-    case KeyActivationPendingRole:
-        return r.keyActivationPending;
+    case ActivationKeysRole: {
+        QVariantList offered;
+        for (const Client::KeyInfo& key : keysOnOffer(r, m_keys)) {
+            offered.append(QVariantMap{{QStringLiteral("identity"), QString::fromLatin1(key.keyIdentity.toHex())},
+                                       {QStringLiteral("label"), key.label}});
+        }
+        return offered;
+    }
     default:
         return {};
     }
@@ -123,8 +185,7 @@ QHash<int, QByteArray> CredentialModel::roleNames() const
         {CanChangeRole, QByteArrayLiteral("canChange")},
         {UnblockableRole, QByteArrayLiteral("unblockable")},
         {ActivatableRole, QByteArrayLiteral("activatable")},
-        {KeyActivatableRole, QByteArrayLiteral("keyActivatable")},
-        {KeyActivationPendingRole, QByteArrayLiteral("keyActivationPending")},
+        {ActivationKeysRole, QByteArrayLiteral("activationKeys")},
     };
 }
 
@@ -133,6 +194,46 @@ void CredentialModel::setRecords(const Client::CredentialList& records)
     beginResetModel();
     m_records = records;
     endResetModel();
+}
+
+void CredentialModel::setKeys(std::optional<QList<Client::KeyInfo>> keys)
+{
+    m_keys = std::move(keys);
+    // Only the key-derived roles move; the rows themselves stay.
+    if (!m_records.isEmpty()) {
+        Q_EMIT dataChanged(index(0, 0), index(int(m_records.size()) - 1, 0), {GuidanceRole, ActivationKeysRole});
+    }
+}
+
+std::optional<QByteArray> CredentialModel::combinedStepKey(const QString& id) const
+{
+    const std::optional<Client::CredentialRecord> r = recordById(id);
+    if (!r) {
+        return std::nullopt;
+    }
+    std::optional<QByteArray> named;
+    for (const Client::KeyInfo& key : keysOfPin(*r, m_keys)) {
+        if (!onOffer(key)) {
+            continue;
+        }
+        if (named) {
+            return std::nullopt; // more than one on offer: no implicit choice
+        }
+        named = key.keyIdentity;
+    }
+    return named;
+}
+
+std::optional<Client::KeyInfo> CredentialModel::keyOnOffer(const QByteArray& identity) const
+{
+    for (const Client::CredentialRecord& r : m_records) {
+        for (const Client::KeyInfo& key : keysOnOffer(r, m_keys)) {
+            if (key.keyIdentity == identity) {
+                return key;
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<Client::CredentialRecord> CredentialModel::recordById(const QString& id) const

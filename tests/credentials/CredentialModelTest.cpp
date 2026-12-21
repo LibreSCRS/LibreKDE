@@ -7,13 +7,16 @@
 // QCoreApplication (ki18n needs an app for locale resolution).
 
 #include "CredentialModel.h"
+#include "CredentialText.h"
 
 #include <LibreSCRS/AgentClient/CredentialTypes.h>
 
 #include <QModelIndex>
+#include <QSignalSpy>
 #include <QVariant>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <iterator>
 
 using namespace LibreKDE;
@@ -26,6 +29,9 @@ using Credentials::CredentialModel;
 namespace Client = LibreSCRS::AgentClient;
 
 namespace {
+
+// The identity of the signing key the transport Signing PIN below protects.
+const QByteArray kSignKey(32, '\x5a');
 
 // Build the two-record fixture the dashboard renders: an operational User PIN
 // the holder can change, and a transport Signing PIN awaiting activation.
@@ -46,8 +52,7 @@ Client::CredentialList twoRecordFixture()
     sign.retriesLeft = 3;
     sign.retriesMax = 3;
     sign.activatable = true;
-    sign.keyActivatable = true;
-    sign.keyActivationPending = true;
+    sign.protects = {kSignKey};
 
     return {user, sign};
 }
@@ -146,17 +151,10 @@ TEST(CredentialModel, CapabilityFlagsGateStrictlyPerRecord)
     // User PIN: change-only.
     EXPECT_TRUE(roleAt(m, 0, CredentialModel::CanChangeRole).toBool());
     EXPECT_FALSE(roleAt(m, 0, CredentialModel::ActivatableRole).toBool());
-    EXPECT_FALSE(roleAt(m, 0, CredentialModel::KeyActivatableRole).toBool());
 
-    // Signing PIN: activatable + key-activatable, NOT changeable in transport.
+    // Signing PIN: activatable, NOT changeable in transport.
     EXPECT_FALSE(roleAt(m, 1, CredentialModel::CanChangeRole).toBool());
     EXPECT_TRUE(roleAt(m, 1, CredentialModel::ActivatableRole).toBool());
-    EXPECT_TRUE(roleAt(m, 1, CredentialModel::KeyActivatableRole).toBool());
-
-    // The standalone "Activate signing key" button gates on keyActivatable AND
-    // key_activation_pending, so the pending flag must be a role.
-    EXPECT_TRUE(roleAt(m, 1, CredentialModel::KeyActivationPendingRole).toBool());
-    EXPECT_FALSE(roleAt(m, 0, CredentialModel::KeyActivationPendingRole).toBool());
 }
 
 TEST(CredentialModel, CountersTextCarriesTheRetryCount)
@@ -217,8 +215,124 @@ TEST(CredentialModel, RoleNamesExposeTheDelegateBindings)
     EXPECT_EQ(names.value(CredentialModel::CanChangeRole), QByteArrayLiteral("canChange"));
     EXPECT_EQ(names.value(CredentialModel::UnblockableRole), QByteArrayLiteral("unblockable"));
     EXPECT_EQ(names.value(CredentialModel::ActivatableRole), QByteArrayLiteral("activatable"));
-    EXPECT_EQ(names.value(CredentialModel::KeyActivatableRole), QByteArrayLiteral("keyActivatable"));
-    EXPECT_EQ(names.value(CredentialModel::KeyActivationPendingRole), QByteArrayLiteral("keyActivationPending"));
+    EXPECT_EQ(names.value(CredentialModel::ActivationKeysRole), QByteArrayLiteral("activationKeys"));
+}
+
+// One key the certificate read describes, guarded by the PIN @p pinId.
+Client::KeyInfo keyOf(const QByteArray& identity, const QString& pinId, const QString& label, bool pending,
+                      bool activatable)
+{
+    Client::KeyInfo k;
+    k.keyIdentity = identity;
+    k.label = label;
+    k.protection = Client::KeyProtection::Pin;
+    k.pinId = pinId;
+    k.activationPending = pending;
+    k.activatable = activatable;
+    return k;
+}
+
+// A key the agent cannot activate gives its PIN the key's own guidance, through
+// the same translator as every other guidance line; while the keys are unknown,
+// and for a key without guidance, there is no line.
+TEST(CredentialModel, APinShowsTheGuidanceOfAKeyTheAgentCannotActivate)
+{
+    const QString guidanceKey = QStringLiteral("librescrs.pin.keyActivation.issuer");
+    const QString guidanceFallback = QStringLiteral("Ask the card issuer to activate this key.");
+
+    Client::CredentialRecord sign;
+    sign.id = QStringLiteral("sign:0x81");
+    sign.kind = Client::CredentialKind::Sign;
+    sign.state = Client::CredentialState::Operational;
+    sign.protects = {kSignKey};
+    Client::CredentialRecord user;
+    user.id = QStringLiteral("user:0x86");
+    user.kind = Client::CredentialKind::User;
+    user.state = Client::CredentialState::Operational;
+    const QByteArray userKey(32, '\x6b');
+    user.protects = {userKey};
+
+    CredentialModel m;
+    m.setRecords({sign, user});
+    EXPECT_TRUE(roleAt(m, 0, CredentialModel::GuidanceRole).toString().isEmpty())
+        << "no guidance while the keys are unknown";
+
+    Client::KeyInfo stuck = keyOf(kSignKey, sign.id, QStringLiteral("Signing key"), /*pending=*/true,
+                                  /*activatable=*/false);
+    stuck.activationGuidanceKey = guidanceKey;
+    stuck.activationGuidanceFallback = guidanceFallback;
+    const Client::KeyInfo silent = keyOf(userKey, user.id, QString(), /*pending=*/true, /*activatable=*/false);
+    m.setKeys(QList<Client::KeyInfo>{stuck, silent});
+
+    const QString shown = roleAt(m, 0, CredentialModel::GuidanceRole).toString();
+    EXPECT_FALSE(shown.isEmpty()) << "a key the agent cannot activate must tell the holder what to do";
+    EXPECT_EQ(shown, LibreKDE::CredentialText::guidance(guidanceKey, guidanceFallback));
+    EXPECT_TRUE(roleAt(m, 0, CredentialModel::ActivationKeysRole).toList().isEmpty())
+        << "a key the agent cannot activate is not offered";
+    EXPECT_TRUE(roleAt(m, 1, CredentialModel::GuidanceRole).toString().isEmpty())
+        << "a key without guidance gives no line";
+}
+
+// The standalone activation offers exactly the keys of an operational PIN that
+// the card says are pending AND the agent can activate — by identity and label.
+// A transport PIN offers none (its own Activate step names the key), nor does a
+// key the agent cannot activate, an identity outside the PIN's protects, or any
+// key while the keys are unknown; the PIN's own Activate stays the agent's.
+TEST(CredentialModel, OnlyAKeyOnOfferBehindAnOperationalPinIsListedForActivation)
+{
+    const QByteArray stuckKey(32, '\x61');
+    const QByteArray unreadKey(32, '\x62');
+    const QByteArray transportKey(32, '\x63');
+    const QByteArray strayKey(32, '\x64');
+
+    Client::CredentialRecord sign;
+    sign.id = QStringLiteral("sign:0x81");
+    sign.kind = Client::CredentialKind::Sign;
+    sign.state = Client::CredentialState::Operational;
+    sign.protects = {unreadKey, kSignKey, stuckKey};
+    Client::CredentialRecord user;
+    user.id = QStringLiteral("user:0x86");
+    user.kind = Client::CredentialKind::User;
+    user.state = Client::CredentialState::Transport;
+    user.activatable = true;
+    user.protects = {transportKey};
+
+    CredentialModel m;
+    m.setRecords({sign, user});
+    QSignalSpy changed(&m, &CredentialModel::dataChanged);
+    m.setKeys(QList<Client::KeyInfo>{
+        keyOf(kSignKey, sign.id, QStringLiteral("Signing key"), /*pending=*/true, /*activatable=*/true),
+        keyOf(stuckKey, sign.id, QStringLiteral("Other key"), /*pending=*/true, /*activatable=*/false),
+        keyOf(transportKey, user.id, QStringLiteral("User key"), /*pending=*/true, /*activatable=*/true),
+        keyOf(strayKey, sign.id, QStringLiteral("Stray key"), /*pending=*/true, /*activatable=*/true),
+    });
+    EXPECT_GE(changed.count(), 1) << "new keys must reach the delegate";
+
+    const QVariantList offered = roleAt(m, 0, CredentialModel::ActivationKeysRole).toList();
+    ASSERT_EQ(offered.size(), 1) << "exactly the one key on offer behind the operational PIN";
+    const QVariantMap entry = offered.at(0).toMap();
+    EXPECT_EQ(entry.value(QStringLiteral("identity")).toString(), QString::fromLatin1(kSignKey.toHex()));
+    EXPECT_EQ(entry.value(QStringLiteral("label")).toString(), QStringLiteral("Signing key"));
+    EXPECT_TRUE(roleAt(m, 1, CredentialModel::ActivationKeysRole).toList().isEmpty())
+        << "a transport PIN offers no standalone key activation";
+    EXPECT_EQ(m.keyOnOffer(kSignKey).has_value(), true);
+    EXPECT_FALSE(m.keyOnOffer(transportKey).has_value());
+    EXPECT_FALSE(m.keyOnOffer(stuckKey).has_value());
+    EXPECT_FALSE(m.keyOnOffer(strayKey).has_value());
+
+    m.setKeys(std::nullopt);
+    EXPECT_TRUE(roleAt(m, 0, CredentialModel::ActivationKeysRole).toList().isEmpty())
+        << "nothing is offered while the keys are unknown";
+    EXPECT_FALSE(m.keyOnOffer(kSignKey).has_value());
+    EXPECT_TRUE(roleAt(m, 1, CredentialModel::ActivatableRole).toBool())
+        << "the PIN's own Activate is the agent's word, whether or not the keys are known";
+
+    // The two per-PIN key flags are gone: the key's state lives on the key, and
+    // the one role above carries everything the delegate offers from it.
+    QList<QByteArray> names = m.roleNames().values();
+    std::sort(names.begin(), names.end());
+    EXPECT_EQ(names, (QList<QByteArray>{"activatable", "activationKeys", "canChange", "counters", "guidance", "id",
+                                        "kindName", "state", "stateName", "unblockable"}));
 }
 
 TEST(CredentialModel, SetRecordsClearsPrevious)

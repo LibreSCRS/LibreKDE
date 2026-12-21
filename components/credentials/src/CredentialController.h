@@ -7,12 +7,14 @@
 #include <LibreSCRS/AgentClient/CredentialTypes.h> // CredentialKind — the presented-credential attribution
 #include <LibreSCRS/AgentClient/SyncError.h>       // the named refusal a verb can come back with
 
+#include <QByteArray>
 #include <QObject>
 #include <QPointer>
 #include <QString>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include <memory>
+#include <optional>
 
 namespace LibreSCRS::AgentClient {
 class AgentClient;
@@ -183,11 +185,13 @@ public:
     /// User confirmed the unblock sheet (`managePin(id, PinVerb::Unblock)`).
     Q_INVOKABLE void confirmUnblock(const QString& id);
     /// Activate a transport PIN (`managePin(id, PinVerb::ActivatePin, {activateKey})`),
-    /// bringing up the on-card signing key in the same flow when it is pending.
+    /// naming in the same flow the one key of that PIN on offer, when exactly
+    /// one is (`CredentialModel::combinedStepKey`); otherwise no key is named.
     Q_INVOKABLE void activate(const QString& id);
-    /// Activate the on-card signing key on its own (`activateSigningKey()`), the
-    /// standalone affordance the re-list advertises after a partial bring-up.
-    Q_INVOKABLE void activateSigningKey(const QString& id);
+    /// Activate one key on its own (`activateSigningKey(identity)`), by the hex
+    /// identity a row's `activationKeys` carries. An identity no row offers
+    /// starts nothing.
+    Q_INVOKABLE void activateSigningKey(const QString& keyIdentityHex);
     /// @}
 
     /// Pure, testable: neutralize rich-text promotion for agent/hardware-derived
@@ -252,7 +256,11 @@ private:
     /// operation that terminalizes immediately with the refusal, so a refusal is
     /// reached through `onMutationDone` like any other outcome, never here.
     /// @p presented is stashed for the result's attribution.
-    void beginMutation(LibreSCRS::AgentClient::AgentOperation* op, LibreSCRS::AgentClient::CredentialKind presented);
+    /// @p namedKey is the key identity the mutation names (the combined step's
+    /// key, or the standalone activation's), empty for none; @p standalone marks
+    /// the standalone activation, whose first `unsupported` is retried once.
+    void beginMutation(LibreSCRS::AgentClient::AgentOperation* op, LibreSCRS::AgentClient::CredentialKind presented,
+                       const QByteArray& namedKey = {}, bool standalone = false);
     /// A mutation reached its terminal `finished`. A refusal the agent NAMED
     /// (`syncError()` engaged) never reached the card and is handed to
     /// `handleRefusal`; everything else is driven off `op->pinResult()` alone (NOT
@@ -268,7 +276,23 @@ private:
     /// maps an ambiguous-credential card condition onto it) — neutral notice, no
     /// re-list (persistent for the card); any other name → a neutral generic
     /// notice + a defensive re-list. Named refusals are NEVER red banners.
-    void handleRefusal(LibreSCRS::AgentClient::SyncError named, LibreSCRS::AgentClient::AgentOperation* op);
+    /// @p namedKey: the refused mutation named a key, so an arm that re-lists
+    /// makes the keys stale first.
+    void handleRefusal(LibreSCRS::AgentClient::SyncError named, LibreSCRS::AgentClient::AgentOperation* op,
+                       bool namedKey);
+    /// Read the bound card's keys (`readCertificates()`, for its
+    /// `keysResult()`) as an operation of its own, tracked in `m_keysOp`.
+    void startKeysRead();
+    /// The key read reached its terminal status: Ok → the model's keys and
+    /// `m_keysRead`; anything else leaves the keys unknown. The window's state
+    /// does not change either way.
+    void onKeysFinished(LibreSCRS::AgentClient::AgentOperation* op);
+    /// Forget the keys (unknown, not read), so the next listing reads them.
+    void forgetKeys();
+    /// `forgetKeys()` when the mutation that just ended named a key.
+    void forgetKeysNamedBy(bool mutationNamedKey);
+    /// Start the standalone activation of @p identity, attributed to @p presented.
+    void startKeyActivation(const QByteArray& identity, LibreSCRS::AgentClient::CredentialKind presented);
     /// The MANDATORY post-mutation re-list: the agent invalidates its
     /// listing cache on any mutation that reached the card, so re-fetch before
     /// offering another action. Keeps the `Result` banner up while the fresh list
@@ -307,9 +331,30 @@ private:
     bool m_agentStarting = false; ///< `startAgent()` is waiting for the agent.
     /// Card-removed outcome carried on the NoCard surface (see the property).
     QString m_removalNotice;
+    /// The card's key read (`readCertificates()`, for its `keysResult()`): an
+    /// operation of its own, so neither a mutation nor a re-list cancels it.
+    /// Only a new card binding reaps it.
+    QPointer<LibreSCRS::AgentClient::AgentOperation> m_keysOp;
+    /// True once a key read of the bound card finished Ok; cleared by a new
+    /// binding and by the end of a mutation that named a key.
+    bool m_keysRead = false;
+    /// What the next successful listing does first: retry the standalone key
+    /// activation with this identity (the agent's listing had expired).
+    std::optional<QByteArray> m_afterList;
+    /// The standalone key activation has used its one retry; stays set until
+    /// that activation's final outcome.
+    bool m_keyRetryUsed = false;
+    /// The banner of the first `unsupported` a retry is holding back, shown
+    /// only if the re-list before the retry fails.
+    QString m_heldKeyMessage;
+    /// The in-flight mutation names a key (a standalone activation, or the
+    /// combined step with a key), so its end makes the keys stale.
+    bool m_mutationNamesKey = false;
+    /// Identity of the in-flight standalone activation ("" for any other verb).
+    QByteArray m_mutationKey;
     /// Kind PRESENTED by the in-flight mutation, stashed at invoke time for the
     /// result's attribution: Change/ActivatePin → the record's kind,
-    /// Unblock → Puk, activateSigningKey → Sign.
+    /// Unblock → Puk, activateSigningKey → the kind of the PIN guarding the key.
     LibreSCRS::AgentClient::CredentialKind m_pendingPresentedKind = LibreSCRS::AgentClient::CredentialKind::Unknown;
     /// True while a finished verb's `Result` banner must stay up across the
     /// mandatory re-list: suppresses the re-list's `Loading` transition so the

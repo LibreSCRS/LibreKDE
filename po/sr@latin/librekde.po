@@ -16,57 +16,57 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
 "n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
-#: components/credentials/src/CredentialController.cpp:507
+#: components/credentials/src/CredentialController.cpp:611
 #, kde-format
 msgctxt "unblock sheet: %1 PUK name, %2/%3 remaining/total unblocks"
 msgid "%1: %2 of %3 unblocks left"
 msgstr "%1: %2 od %3 deblokiranja"
 
-#: components/credentials/src/CredentialController.cpp:513
+#: components/credentials/src/CredentialController.cpp:617
 #, kde-format
 msgctxt "unblock sheet: %1 PUK name, %2 remaining unblocks"
 msgid "%1: %2 unblocks left"
 msgstr "%1: %2 deblokiranja"
 
-#: components/credentials/src/CredentialController.cpp:701
+#: components/credentials/src/CredentialController.cpp:841
 #, kde-format
 msgid "The card's credentials changed; the list was refreshed."
 msgstr "Akreditivi kartice su se promenili; lista je osvežena."
 
-#: components/credentials/src/CredentialController.cpp:709
+#: components/credentials/src/CredentialController.cpp:850
 #, kde-format
 msgid "Please wait a moment before trying again."
 msgstr "Sačekajte trenutak pre ponovnog pokušaja."
 
-#: components/credentials/src/CredentialController.cpp:725
+#: components/credentials/src/CredentialController.cpp:866
 #, kde-format
 msgid "The card refused the request."
 msgstr "Kartica je odbila zahtev."
 
-#: components/credentials/src/CredentialController.cpp:749
+#: components/credentials/src/CredentialController.cpp:890
 #, kde-format
 msgid "The action could not be started."
 msgstr "Radnju nije moguće pokrenuti."
 
-#: components/credentials/src/CredentialModel.cpp:31
+#: components/credentials/src/CredentialModel.cpp:37
 #, kde-format
 msgctxt "retry counter: remaining of maximum"
 msgid "Attempts: %1 of %2"
 msgstr "Pokušaji: %1 od %2"
 
-#: components/credentials/src/CredentialModel.cpp:35
+#: components/credentials/src/CredentialModel.cpp:41
 #, kde-format
 msgctxt "retry counter: remaining"
 msgid "Attempts: %1"
 msgstr "Pokušaji: %1"
 
-#: components/credentials/src/CredentialModel.cpp:39
+#: components/credentials/src/CredentialModel.cpp:45
 #, kde-format
 msgctxt "usage counter: remaining of maximum"
 msgid "Uses: %1 of %2"
 msgstr "Upotrebe: %1 od %2"
 
-#: components/credentials/src/CredentialModel.cpp:43
+#: components/credentials/src/CredentialModel.cpp:49
 #, kde-format
 msgctxt "usage counter: remaining"
 msgid "Uses: %1"
@@ -209,105 +209,119 @@ msgstr "Može da potpisuje"
 #: components/kio/CardWorkerLogic.cpp:60
 #, kde-format
 msgctxt "certificate info.txt line label"
+msgid "Key on card"
+msgstr "Ključ na kartici"
+
+#: components/kio/CardWorkerLogic.cpp:61
+#, kde-format
+msgctxt "certificate info.txt line label"
 msgid "Trust"
 msgstr "Poverenje"
 
-#: components/kio/CardWorkerLogic.cpp:61
+#: components/kio/CardWorkerLogic.cpp:62
 #, kde-format
 msgctxt "certificate info.txt line label"
 msgid "Qualified"
 msgstr "Kvalifikovan"
 
-#: components/kio/CardWorkerLogic.cpp:62
+#: components/kio/CardWorkerLogic.cpp:63
 #, kde-format
 msgctxt "certificate info.txt line label"
 msgid "Chain"
 msgstr "Lanac"
 
-#: components/kio/CardWorkerLogic.cpp:63
+#: components/kio/CardWorkerLogic.cpp:64
 #, kde-format
 msgctxt "card info.txt line label"
 msgid "Reader"
 msgstr "Čitač"
 
-#: components/kio/CardWorkerLogic.cpp:64
+#: components/kio/CardWorkerLogic.cpp:65
 #, kde-format
 msgctxt "card info.txt line label"
 msgid "Capabilities"
 msgstr "Mogućnosti"
 
-#: components/kio/CardWorkerLogic.cpp:65
+#: components/kio/CardWorkerLogic.cpp:66
 #, kde-format
 msgctxt "card info.txt line label"
 msgid "Pre-read authentication"
 msgstr "Autentifikacija pre čitanja"
 
-#: components/kio/CardWorkerLogic.cpp:67
+#: components/kio/CardWorkerLogic.cpp:68
 #, kde-format
 msgctxt "boolean value in info.txt"
 msgid "yes"
 msgstr "da"
 
-#: components/kio/CardWorkerLogic.cpp:68
+#: components/kio/CardWorkerLogic.cpp:69
 #, kde-format
 msgctxt "boolean value in info.txt"
 msgid "no"
 msgstr "ne"
 
-#: components/kio/CardWorkerLogic.cpp:69
+#: components/kio/CardWorkerLogic.cpp:70
 #, kde-format
 msgctxt "empty capability list in info.txt"
 msgid "none"
 msgstr "nijedna"
 
-#: components/kio/CardWorkerLogic.cpp:70
+#: components/kio/CardWorkerLogic.cpp:71
 #, kde-format
 msgctxt "no pre-read authentication required"
 msgid "None"
 msgstr "Nema"
 
-#: components/kio/CardWorkerLogic.cpp:71
+#: components/kio/CardWorkerLogic.cpp:72
 #, kde-format
 msgctxt "card capability flag"
 msgid "Identity"
 msgstr "Identitet"
 
-#: components/kio/CardWorkerLogic.cpp:72
+#: components/kio/CardWorkerLogic.cpp:73
 #, kde-format
 msgctxt "card capability flag"
 msgid "PIN management"
 msgstr "Upravljanje PIN-om"
 
-#: components/kio/CardWorkerLogic.cpp:128
+#: components/kio/CardWorkerLogic.cpp:75
+#, kde-format
+msgctxt ""
+"certificate info.txt value: the certificate's public key is not the card's "
+"key"
+msgid "View only — does not match the key on the card"
+msgstr "Samo za pregled — ne odgovara ključu na kartici"
+
+#: components/kio/CardWorkerLogic.cpp:131
 #, kde-format
 msgctxt "certificate folder fallback name, %1 = short id"
 msgid "Certificate (%1)"
 msgstr "Sertifikat (%1)"
 
-#: components/kio/CardWorkerLogic.cpp:130
+#: components/kio/CardWorkerLogic.cpp:133
 #, kde-format
 msgctxt "certificate folder name: purpose + short id"
 msgid "%1 (%2)"
 msgstr "%1 (%2)"
 
-#: components/kio/CardWorkerLogic.cpp:159
+#: components/kio/CardWorkerLogic.cpp:162
 #, kde-format
 msgctxt ""
 "disambiguator for same-purpose cert folders: %1 = base name, %2 = ordinal"
 msgid "%1 (%2)"
 msgstr "%1 (%2)"
 
-#: components/kio/CardWorkerLogic.cpp:190
+#: components/kio/CardWorkerLogic.cpp:193
 #, kde-format
 msgid "The card was removed."
 msgstr "Kartica je izvađena."
 
-#: components/kio/CardWorkerLogic.cpp:202
+#: components/kio/CardWorkerLogic.cpp:205
 #, kde-format
 msgid "The smart-card service is unavailable."
 msgstr "Servis pametnih kartica nije dostupan."
 
-#: components/kio/CardWorkerLogic.cpp:211
+#: components/kio/CardWorkerLogic.cpp:214
 #, kde-format
 msgid "Could not read the card."
 msgstr "Nije moguće pročitati karticu."
@@ -326,43 +340,43 @@ msgid "%1 — contact"
 msgstr "%1 — kontaktni"
 
 # --- components/plasmoid/src/SmartCardHandler.cpp --
-#: components/plasmoid/src/SmartCardHandler.cpp:1401
+#: components/plasmoid/src/SmartCardHandler.cpp:1402
 #, kde-format
 msgctxt "@info:status reading data from the card"
 msgid "Reading card…"
 msgstr "Čitam karticu…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1403
+#: components/plasmoid/src/SmartCardHandler.cpp:1404
 #, kde-format
 msgctxt "@info:status waiting for PIN/CAN in the secure prompt"
 msgid "Waiting for input…"
 msgstr "Čekam unos…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1405
+#: components/plasmoid/src/SmartCardHandler.cpp:1406
 #, kde-format
 msgctxt "@info:status verifying the entered secret on the card"
 msgid "Verifying…"
 msgstr "Proveravam…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1407
+#: components/plasmoid/src/SmartCardHandler.cpp:1408
 #, kde-format
 msgctxt "@info:status producing the signature on the card"
 msgid "Signing…"
 msgstr "Potpisujem…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1409
+#: components/plasmoid/src/SmartCardHandler.cpp:1410
 #, kde-format
 msgctxt "@info:status attaching a trusted timestamp"
 msgid "Adding timestamp…"
 msgstr "Dodajem vremenski žig…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1412
+#: components/plasmoid/src/SmartCardHandler.cpp:1413
 #, kde-format
 msgctxt "@info:status waiting behind another operation on the same card"
 msgid "Waiting for another operation on this card…"
 msgstr "Čekam drugu operaciju na ovoj kartici…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1419
+#: components/plasmoid/src/SmartCardHandler.cpp:1420
 #, kde-format
 msgctxt "@info:status generic in-progress card operation"
 msgid "Working…"
@@ -549,13 +563,13 @@ msgctxt "@info:status the operation failed without reporting any reason"
 msgid "The operation did not finish, and no reason was reported."
 msgstr "Operacija nije završena, a razlog nije prijavljen."
 
-#: shared/agentclient/ErrorText.cpp:189
+#: shared/agentclient/ErrorText.cpp:197
 #, kde-format
 msgctxt "@info:status the operation was cancelled"
 msgid "The operation was cancelled."
 msgstr "Operacija je otkazana."
 
-#: shared/agentclient/ErrorText.cpp:194
+#: shared/agentclient/ErrorText.cpp:202
 #, kde-format
 msgctxt "@info:status the installed PIN entry helper is older than the smart-card service"
 msgid "The secure entry prompt is out of date. Update the smart-card service."
@@ -709,6 +723,15 @@ msgstr ""
 #, kde-format
 msgid "Too many signing requests. Try again shortly."
 msgstr "Previše zahteva za potpisivanje. Pokušajte ponovo uskoro."
+
+#: shared/agentclient/ErrorText.cpp:166
+#, kde-format
+msgid ""
+"The key cannot be used until a step that this software does not offer for it "
+"has been completed."
+msgstr ""
+"Ključ ne može da se koristi dok se ne završi korak koji ovaj softver za "
+"njega ne nudi."
 
 # --- shared/agentclient/IdentityRows.cpp (identity field labels) -----------
 #: shared/agentclient/IdentityRows.cpp:40
@@ -1401,42 +1424,52 @@ msgctxt "@info:status sign failed: the signature arrived with no content"
 msgid "The signature for %1 came back empty, so no signed file was saved."
 msgstr "Potpis za %1 je stigao prazan, pa potpisani fajl nije sačuvan."
 
-#: components/credentials/qml/CredentialDelegate.qml:151
+#: components/credentials/qml/CredentialDelegate.qml:158
 msgctxt "@action:button change a PIN"
 msgid "Change…"
 msgstr "Promeni…"
 
-#: components/credentials/qml/CredentialDelegate.qml:159
+#: components/credentials/qml/CredentialDelegate.qml:166
 msgctxt "@info:whatsthis change PIN button"
 msgid "Opens the secure prompt to change this PIN."
 msgstr "Otvara bezbedni upit za promenu ovog PIN-a."
 
-#: components/credentials/qml/CredentialDelegate.qml:162
+#: components/credentials/qml/CredentialDelegate.qml:169
 msgctxt "@action:button unblock a PIN with its PUK"
 msgid "Unblock…"
 msgstr "Deblokiraj…"
 
-#: components/credentials/qml/CredentialDelegate.qml:170
+#: components/credentials/qml/CredentialDelegate.qml:177
 msgctxt "@info:whatsthis unblock PIN button"
 msgid "Unblocks this PIN with its PUK, entered in the secure prompt."
 msgstr "Deblokira ovaj PIN njegovim PUK-om, unetim u bezbednom upitu."
 
-#: components/credentials/qml/CredentialDelegate.qml:173
+#: components/credentials/qml/CredentialDelegate.qml:180
 msgctxt "@action:button activate a transport PIN"
 msgid "Activate…"
 msgstr "Aktiviraj…"
 
-#: components/credentials/qml/CredentialDelegate.qml:181
+#: components/credentials/qml/CredentialDelegate.qml:188
 msgctxt "@info:whatsthis activate transport PIN button"
 msgid "Activates this transport PIN via the secure prompt."
 msgstr "Aktivira ovaj transportni PIN preko bezbednog upita."
 
-#: components/credentials/qml/CredentialDelegate.qml:184
+#: components/credentials/qml/CredentialDelegate.qml:203
+msgctxt "@action:button activate a named key on the card"
+msgid "Activate key “%1”"
+msgstr "Aktiviraj ključ „%1“"
+
+#: components/credentials/qml/CredentialDelegate.qml:205
 msgctxt "@action:button activate the on-card signing key"
 msgid "Activate signing key"
 msgstr "Aktiviraj ključ za potpisivanje"
 
-#: components/credentials/qml/CredentialDelegate.qml:194
+#: components/credentials/qml/CredentialDelegate.qml:213
+msgctxt "@info:whatsthis activate a named key button"
+msgid "Activates the key “%1” on the card."
+msgstr "Aktivira ključ „%1“ na kartici."
+
+#: components/credentials/qml/CredentialDelegate.qml:216
 msgctxt "@info:whatsthis activate signing key button"
 msgid "Activates the card's signing key."
 msgstr "Aktivira ključ za potpisivanje na kartici."
@@ -1475,7 +1508,7 @@ msgstr "Čitač: %1"
 msgid "The smart-card service isn't installed."
 msgstr "Servis za pametne kartice nije instaliran."
 
-#: components/kio/CardWorkerLogic.cpp:238
+#: components/kio/CardWorkerLogic.cpp:241
 #, kde-format
 msgctxt "@info %1 is the address of the installation guide"
 msgid "The smart-card service isn't installed. To install it, see %1"
@@ -1491,8 +1524,8 @@ msgctxt "@action:button open online installation help"
 msgid "Installation help"
 msgstr "Pomoć za instalaciju"
 
+#: components/kio/CardWorkerLogic.cpp:237
 #: components/credentials/qml/StateMessage.qml:33
-#: components/kio/CardWorkerLogic.cpp:234
 msgid "The smart-card service isn't running."
 msgstr "Servis za pametne kartice nije pokrenut."
 

@@ -158,6 +158,14 @@ using LibreSCRS::AgentClient::ErrorCode;
             .toString();
     case ErrorCode::RateLimited:
         return ki18nd("librekde", "Too many signing requests. Try again shortly.").toString();
+    case ErrorCode::KeyNotActive:
+        // The code covers more than one cause, so its sentence is the one the
+        // client library gives every client (errorCodeSentence), translated and
+        // never made more specific; the agent's notice named the cause.
+        return ki18nd("librekde",
+                      "The key cannot be used until a step that this software does not offer for it has been "
+                      "completed.")
+            .toString();
     case ErrorCode::None:
         break;
     default:

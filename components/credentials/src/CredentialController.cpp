@@ -305,9 +305,28 @@ void CredentialController::onListFinished(Client::AgentOperation* op)
         // take-once accessor cannot silently leave the second read empty.
         const Client::CredentialList records = op->credentialsResult();
         m_model->setRecords(records);
+        // What a successful listing leads to is decided here, in one place, in
+        // this order. First, a standalone key activation the agent answered
+        // `unsupported` because its own listing had expired is tried again, and
+        // nothing else happens in this turn: the window stays Working and that
+        // second outcome is the one shown. The retry flag stays set until it.
+        if (m_afterList.has_value()) {
+            const QByteArray identity = *m_afterList;
+            m_afterList.reset();
+            startKeyActivation(identity, m_pendingPresentedKind);
+            return;
+        }
         // An empty list is a manageable card with nothing to act on (distinct from
         // NotManageable — a card outside this window's scope).
         transitionTo(records.isEmpty() ? State::Empty : State::Ready);
+        // Otherwise, the keys of a PKI card are read once per binding: the PIN
+        // records name the keys they protect by identity, and only the
+        // certificate read describes those keys. A failed read is tried again
+        // after the next listing.
+        if (!m_keysRead && m_keysOp == nullptr && m_card != nullptr &&
+            LibreKDE::Cards::hasCapability(*m_card, Client::Cap::Pki)) {
+            startKeysRead();
+        }
         return;
     }
 
@@ -322,9 +341,58 @@ void CredentialController::onListFinished(Client::AgentOperation* op)
     //   * transient err -> leave re-fetchable (next card/availability event or an
     //                     explicit refresh() retries) — no tight auto-retry loop,
     //                     since only discrete external events call classify().
+    //
+    // A retry the listing was to lead to cannot run without fresh ids, so the
+    // `unsupported` it held back is the activation's outcome after all: shown
+    // the way any mutation's outcome is shown before a re-list that failed.
+    if (m_afterList.has_value()) {
+        forgetKeys();
+        setResult(true, m_heldKeyMessage);
+        transitionTo(State::Result);
+    }
+    m_afterList.reset();
+    m_keyRetryUsed = false;
+    m_heldKeyMessage.clear();
     m_model->setRecords({});
     m_listSettled = cancelRequested || status == Client::OperationStatus::Cancelled;
     transitionTo(State::ReadFailed);
+}
+
+void CredentialController::startKeysRead()
+{
+    Client::AgentOperation* op = m_card->readCertificates();
+    m_keysOp = op;
+    connect(op, &Client::AgentOperation::finished, this, [this, op]() { onKeysFinished(op); });
+}
+
+void CredentialController::onKeysFinished(Client::AgentOperation* op)
+{
+    m_keysOp = nullptr;
+    if (op->status() == Client::OperationStatus::Ok) {
+        m_model->setKeys(op->keysResult());
+        m_keysRead = true;
+        return;
+    }
+    // Failed or cancelled: the keys stay unknown, which is never a dead end —
+    // the PIN's own Activate is still offered (naming no key), and the next
+    // listing reads them again.
+    forgetKeys();
+}
+
+void CredentialController::forgetKeys()
+{
+    m_keysRead = false;
+    m_model->setKeys(std::nullopt);
+}
+
+void CredentialController::forgetKeysNamedBy(bool mutationNamedKey)
+{
+    // A mutation that named a key may have changed that key's state, which only
+    // a new certificate read can tell: the keys are unknown until the re-list
+    // that follows reads them again.
+    if (mutationNamedKey) {
+        forgetKeys();
+    }
 }
 
 void CredentialController::resetListState()
@@ -361,6 +429,16 @@ void CredentialController::bindCard(Client::AgentCard* card)
     // unbound, deref a nulled QPointer).
     resetListState();
     detachMutation();
+    // The key read is the previous card's too, and only a new binding reaps it
+    // — in resetListState()'s order, so the agent-side read is cancelled. The
+    // model must never hold the old card's keys against the new card's PINs.
+    if (m_keysOp != nullptr) {
+        m_keysOp->disconnect(this);
+        m_keysOp->cancel();
+        m_keysOp->deleteLater();
+        m_keysOp = nullptr;
+    }
+    forgetKeys();
     if (m_card != nullptr) {
         m_card->disconnect(this);
     }
@@ -389,6 +467,11 @@ void CredentialController::detachMutation()
     }
     m_mutationCancelRequested = false;
     m_pendingPresentedKind = Client::CredentialKind::Unknown;
+    m_mutationNamesKey = false;
+    m_mutationKey.clear();
+    m_afterList.reset();
+    m_keyRetryUsed = false;
+    m_heldKeyMessage.clear();
 }
 
 void CredentialController::cancel()
@@ -457,26 +540,47 @@ void CredentialController::activate(const QString& id)
         return;
     }
     m_pendingPresentedKind = kindOf(id);
-    // Bring the on-card signing key up in the SAME flow when it is pending, so the
-    // user is not asked for the (spent) transport value a second time. The option
-    // bag is a typed struct with a CLOSED field set and no pass-through, so this is
-    // the only structural option this verb can carry.
-    const std::optional<Client::CredentialRecord> rec = m_model->recordById(id);
-    const Client::ManagePinOptions options{.activateKey = rec && rec->keyActivationPending};
+    // Name in the same flow the ONE key of this PIN on offer, so the holder is
+    // not asked for the (spent) transport value a second time. None, several,
+    // or keys not known yet: the step names no key and offers no choice — such
+    // keys are activated one by one afterwards. The option bag is a typed struct
+    // with a CLOSED field set and no pass-through, so this is the only
+    // structural option this verb can carry.
+    const QByteArray key = m_model->combinedStepKey(id).value_or(QByteArray());
+    const Client::ManagePinOptions options{.activateKey = key};
     // ActivatePin: this record is a TRANSPORT secret being moved to operational
     // (first use), which is the enumerator's documented meaning.
-    beginMutation(m_card->managePin(id, Client::PinVerb::ActivatePin, options), m_pendingPresentedKind);
+    beginMutation(m_card->managePin(id, Client::PinVerb::ActivatePin, options), m_pendingPresentedKind, key);
 }
 
-void CredentialController::activateSigningKey(const QString& id)
+void CredentialController::activateSigningKey(const QString& keyIdentityHex)
 {
-    Q_UNUSED(id) // the wire ActivateSigningKey is id-less; id only anchors the QML button
     if (!canStartMutation()) {
         return;
     }
-    // Attribution: a standalone key activation presents the Signing PIN.
-    m_pendingPresentedKind = Client::CredentialKind::Sign;
-    beginMutation(m_card->activateSigningKey(), m_pendingPresentedKind);
+    // Only an identity the model offers: 32 bytes, spelled exactly in hex, and
+    // listed in some PIN's activationKeys. Anything else starts nothing.
+    const QByteArray hex = keyIdentityHex.toLatin1();
+    const QByteArray identity = QByteArray::fromHex(hex);
+    if (identity.size() != 32 || identity.toHex() != hex.toLower()) {
+        return;
+    }
+    const std::optional<Client::KeyInfo> key = m_model->keyOnOffer(identity);
+    if (!key.has_value()) {
+        return;
+    }
+    // A fresh activation: its own one retry.
+    m_afterList.reset();
+    m_keyRetryUsed = false;
+    m_heldKeyMessage.clear();
+    // Attribution: the PIN that guards this key, not a presumed signing PIN.
+    startKeyActivation(identity, key->pinId.has_value() ? kindOf(*key->pinId) : Client::CredentialKind::Unknown);
+}
+
+void CredentialController::startKeyActivation(const QByteArray& identity, Client::CredentialKind presented)
+{
+    m_pendingPresentedKind = presented;
+    beginMutation(m_card->activateSigningKey(identity), presented, identity, /*standalone=*/true);
 }
 
 void CredentialController::requestUnblock(const QString& id)
@@ -533,9 +637,12 @@ void CredentialController::confirmUnblock(const QString& id)
     beginMutation(m_card->managePin(id, Client::PinVerb::Unblock), m_pendingPresentedKind);
 }
 
-void CredentialController::beginMutation(Client::AgentOperation* op, Client::CredentialKind presented)
+void CredentialController::beginMutation(Client::AgentOperation* op, Client::CredentialKind presented,
+                                         const QByteArray& namedKey, bool standalone)
 {
     m_pendingPresentedKind = presented;
+    m_mutationNamesKey = !namedKey.isEmpty();
+    m_mutationKey = standalone ? namedKey : QByteArray();
     // A fresh verb obsoletes any earlier removal notice — INCLUDING one whose
     // verb the agent refuses at method entry: a refusal now travels through the
     // ordinary terminal, which lands after this, so a stale card-removed notice
@@ -582,6 +689,12 @@ void CredentialController::onMutationDone(Client::AgentOperation* op)
     const Client::PinResult result = op->pinResult();
     const Client::CredentialOutcome outcome = result.outcome;
     const Client::ErrorCode errorCode = op->errorCode();
+    // Whether this mutation named a key, and which key a standalone activation
+    // named — consumed here, on every terminal path.
+    const bool namedKey = m_mutationNamesKey;
+    const QByteArray standaloneKey = m_mutationKey;
+    m_mutationNamesKey = false;
+    m_mutationKey.clear();
 
     // A cancel is the user's OWN action — it must never render as a red error banner.
     // Detect it from either the request flag (authoritative: an aborted op the agent
@@ -615,7 +728,11 @@ void CredentialController::onMutationDone(Client::AgentOperation* op)
     // them to a refusal the agent never made would name the card as the author of
     // a local fault and offer the wrong recovery.
     if (const std::optional<Client::SyncError> named = op->syncError(); named.has_value()) {
-        handleRefusal(*named, op);
+        // A refusal is the attempt's final outcome: no retry of it follows.
+        m_afterList.reset();
+        m_keyRetryUsed = false;
+        m_heldKeyMessage.clear();
+        handleRefusal(*named, op, namedKey);
         return;
     }
 
@@ -632,9 +749,9 @@ void CredentialController::onMutationDone(Client::AgentOperation* op)
     // error; everything else (invalidPin, blocked, keyActivationFailed, …) → error —
     // EXCEPT a cancel is forced neutral regardless of the raw outcome. A partial
     // bring-up (keyActivationFailed) needs no special
-    // case: the message says the key step failed, and the re-list below will now
-    // advertise keyActivatable, surfacing the standalone Activate button — we never
-    // re-request the spent transport value.
+    // case: the message says the key step failed, and the re-list and key read below
+    // then offer that key's own Activate button — we never re-request the spent
+    // transport value.
     const bool isError =
         !cancelled && !LibreKDE::CredentialText::isNeutral(effective) && effective != Client::CredentialOutcome::Ok;
     const QString message = [&]() -> QString {
@@ -659,7 +776,27 @@ void CredentialController::onMutationDone(Client::AgentOperation* op)
         }
         return LibreKDE::CredentialText::outcomeMessage(effective, m_pendingPresentedKind, result.retriesLeft);
     }();
+
+    // The agent finds the key in the snapshot of its last listing, which
+    // expires after a while idle, so a FIRST `unsupported` of a standalone
+    // activation may mean only that. It is not shown and is not the end: the
+    // identity waits for the next successful listing (onListFinished), which
+    // the ordinary re-list below provides, and is then tried once more. That
+    // retry presents nothing — `unsupported` arrives before any prompt — and
+    // its outcome, whatever it is, is final.
+    if (!standaloneKey.isEmpty() && !cancelled && effective == Client::CredentialOutcome::Unsupported &&
+        !m_keyRetryUsed) {
+        m_keyRetryUsed = true;
+        m_afterList = standaloneKey;
+        m_heldKeyMessage = message;
+        relistAfterMutation();
+        return;
+    }
+    m_afterList.reset();
+    m_keyRetryUsed = false;
+    m_heldKeyMessage.clear();
     setResult(isError, message);
+    forgetKeysNamedBy(namedKey);
 
     // A mutation terminated by a card pull has no dashboard to return to and no
     // card to re-list: the removal registry event that follows the sweep lands
@@ -684,8 +821,11 @@ void CredentialController::onMutationDone(Client::AgentOperation* op)
     relistAfterMutation();
 }
 
-void CredentialController::handleRefusal(Client::SyncError named, Client::AgentOperation* op)
+void CredentialController::handleRefusal(Client::SyncError named, Client::AgentOperation* op, bool namedKey)
 {
+    // The arms that re-list treat the keys as the outcome path does; the two
+    // that do not re-list leave them as they were (the request never reached
+    // the card, and nothing would read them again).
     // Four arms, and what separates them is not only the copy: it is whether the
     // listing the dashboard is showing is still TRUE. Re-listing where the ids went
     // stale and NOT re-listing where the request never reached the card are opposite
@@ -700,6 +840,7 @@ void CredentialController::handleRefusal(Client::SyncError named, Client::AgentO
         // error — the user did nothing wrong.
         setResult(false, ki18nd("librekde", "The card's credentials changed; the list was refreshed.").toString());
         transitionTo(State::Result);
+        forgetKeysNamedBy(namedKey);
         relistAfterMutation();
         return;
     case Client::SyncError::RateLimited:
@@ -748,6 +889,7 @@ void CredentialController::handleRefusal(Client::SyncError named, Client::AgentO
                              << "):" << op->messageFallback();
     setResult(false, ki18nd("librekde", "The action could not be started.").toString());
     transitionTo(State::Result);
+    forgetKeysNamedBy(namedKey);
     relistAfterMutation();
 }
 

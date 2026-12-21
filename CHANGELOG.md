@@ -12,6 +12,24 @@ every entry below describes a change to what you get by building from source.
 
 ### Added
 
+- **Each card key that still awaits activation gets its own button.** The PIN
+  dashboard reads the card's keys once per card and offers "Activate key
+  “<label>”" on the PIN that guards each key the agent can activate; a PIN
+  whose key needs a step this software does not offer shows that key's
+  guidance instead. Activating a transport PIN names its one such key in the
+  same step, so the transport value is not asked for twice; with two or more,
+  each key is activated on its own afterwards. A wrong PIN is attributed to
+  the PIN that guards the key, and a refusal that only means the agent's own
+  listing had expired is retried once after a fresh listing.
+
+- **A certificate that matches no key on the card is marked.** Its `info.txt`
+  in the card browser gains "Key on card: View only — does not match the key
+  on the card"; every other certificate's file is unchanged.
+
+- **"The key cannot be used" has its own sentence.** An operation the agent
+  ends because the key still awaits a step this software does not offer is
+  explained as such instead of with the generic failure text.
+
 - **An operation waiting behind another one on the same card says so.** When
   the agent reports that an operation is queued behind another on the same
   reader, the widget shows "Waiting for another operation on this card…"

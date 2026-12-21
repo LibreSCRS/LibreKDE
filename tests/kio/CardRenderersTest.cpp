@@ -53,6 +53,33 @@ TEST(CardRenderers, CertInfoShowsPurposeTrustNotEvaluatedQualifiedUnknown)
 //
 // The zone half needs an input deliberately offset from UTC to show up at all:
 // 01:00+01:00 is 00:00Z, and only a normalizing renderer prints the Z form.
+// A certificate whose public key is not the card's own is for display only:
+// info.txt says so on a line of its own, right after "Signing capable". Every
+// other certificate's info.txt — a file users diff — stays byte-identical.
+TEST(CardRenderers, ACertificateThatMatchesNoKeyIsMarkedViewOnly)
+{
+    LibreSCRS::AgentClient::CertificateInfo v;
+    v.subject = QStringLiteral("Pera");
+    v.issuer = QStringLiteral("MUP CA");
+    v.keyUsageBits = 0x02u; // nonRepudiation
+    v.signingCapable = false;
+    v.pairing = LibreSCRS::AgentClient::CertificatePairing::KeyMismatch;
+    const QString mismatch = renderCertInfoTxt(v);
+    EXPECT_TRUE(mismatch.contains(QStringLiteral("Signing capable: no\n"
+                                                 "Key on card: View only — does not match the key on the card\n")))
+        << mismatch.toStdString();
+
+    v.signingCapable = true;
+    v.pairing = LibreSCRS::AgentClient::CertificatePairing::Proven;
+    v.keyIdentity = QByteArray(32, '\x41');
+    EXPECT_EQ(renderCertInfoTxt(v), QStringLiteral("Subject: Pera\n"
+                                                   "Issuer: MUP CA\n"
+                                                   "Purpose: Non-Repudiation\n"
+                                                   "Signing capable: yes\n"
+                                                   "Trust: not yet evaluated\n"
+                                                   "Qualified: unknown\n"));
+}
+
 TEST(CardRenderers, CertInfoValidUntilIsIsoUtcRegardlessOfLocaleAndZone)
 {
     LibreSCRS::AgentClient::CertificateInfo v;

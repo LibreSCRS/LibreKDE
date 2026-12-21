@@ -57,6 +57,7 @@ RenderLabels workerRenderLabels()
     l.labelPurpose = i18nc("certificate info.txt line label", "Purpose");
     l.labelExtendedKeyUsage = i18nc("certificate info.txt line label", "Extended Key Usage");
     l.labelSigningCapable = i18nc("certificate info.txt line label", "Signing capable");
+    l.labelKeyOnCard = i18nc("certificate info.txt line label", "Key on card");
     l.labelTrust = i18nc("certificate info.txt line label", "Trust");
     l.labelQualified = i18nc("certificate info.txt line label", "Qualified");
     l.labelChain = i18nc("certificate info.txt line label", "Chain");
@@ -70,6 +71,8 @@ RenderLabels workerRenderLabels()
     l.valueAuthNone = i18nc("no pre-read authentication required", "None");
     l.capIdentity = i18nc("card capability flag", "Identity");
     l.capPinManagement = i18nc("card capability flag", "PIN management");
+    l.valueKeyMismatch = i18nc("certificate info.txt value: the certificate's public key is not the card's key",
+                               "View only — does not match the key on the card");
     return l;
 }
 

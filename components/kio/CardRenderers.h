@@ -40,6 +40,7 @@ struct RenderLabels
     QString labelPurpose;          ///< "Purpose"
     QString labelExtendedKeyUsage; ///< "Extended Key Usage"
     QString labelSigningCapable;   ///< "Signing capable"
+    QString labelKeyOnCard;        ///< "Key on card" (only for a certificate that matches no card key)
     QString labelTrust;            ///< "Trust"
     QString labelQualified;        ///< "Qualified"
     QString labelChain;            ///< "Chain"
@@ -54,6 +55,8 @@ struct RenderLabels
     QString valueAuthNone;    ///< "None" (Pre-read authentication: None)
     QString capIdentity;      ///< "Identity" (capability flag label)
     QString capPinManagement; ///< "PIN management" (capability flag label)
+    /// "View only — does not match the key on the card" (Key on card)
+    QString valueKeyMismatch;
 };
 
 /// @brief Default (English) labels — the renderers' fallback and the unit-test
@@ -80,8 +83,9 @@ struct RenderLabels
 [[nodiscard]] QString renderIdentityTxt(const QList<IdentityFieldView>& fields);
 
 /// @brief Render a certificate's metadata as `info.txt`: subject/issuer/
-///        validity, Purpose (from keyUsage), EKU, signingCapable, Trust (not
-///        yet evaluated), Qualified (unknown until the agent signal).
+///        validity, Purpose (from keyUsage), EKU, signingCapable, Key on card
+///        (only for a certificate whose public key is not the card's own),
+///        Trust (not yet evaluated), Qualified (unknown until the agent signal).
 ///
 /// `info.txt` is a file users diff and script against, so every value it prints
 /// is formatted locale-independently — including the validity date, which

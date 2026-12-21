@@ -20,6 +20,7 @@
 #include <LibreSCRS/AgentClient/CredentialTypes.h>
 
 #include <QList>
+#include <QModelIndex>
 #include <QSignalSpy>
 #include <QTextDocument> // Qt::mightBeRichText (plainDisplay round-trip assertion)
 #include <QVariantMap>
@@ -201,11 +202,10 @@ QVariantMap userPinRecord()
 // A blocked, unblockable User PIN — the record the "Unblock…" verb targets.
 QVariantMap unblockablePinRecord()
 {
-    return QVariantMap{{QStringLiteral("id"), QStringLiteral("user:0x86")},
-                       {QStringLiteral("kind"), QStringLiteral("user")},
-                       {QStringLiteral("state"), QStringLiteral("blocked")},
-                       {QStringLiteral("unblockable"), true},
-                       {QStringLiteral("retries_left"), 0}};
+    return QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("user:0x86")},          {QStringLiteral("kind"), QStringLiteral("user")},
+        {QStringLiteral("state"), QStringLiteral("blocked")},         {QStringLiteral("unblockable"), true},
+        {QStringLiteral("unblocked_by"), QStringLiteral("puk:0x88")}, {QStringLiteral("retries_left"), 0}};
 }
 
 // The card's PUK, carrying a remaining unblock budget — the record the unblock
@@ -223,26 +223,60 @@ QVariantMap pukRecord()
                        {QStringLiteral("unblocks_left"), 8}};
 }
 
+// The identities of the keys the PIN records below protect (32 bytes each, as
+// `CredentialRecord::protects` and `KeyInfo::keyIdentity` carry them).
+const QByteArray kSignKey(32, '\x51');
+const QByteArray kOtherKey(32, '\x52');
+
+// One key record of the certificate read (`Config::keyRecords`), guarded by the
+// PIN @p pinId: whether the card says it awaits activation, and whether the
+// agent can activate it.
+QVariantMap keyRecord(const QByteArray& identity, const QString& pinId, const QString& label, bool pending,
+                      bool activatable)
+{
+    return QVariantMap{{QStringLiteral("key_identity"), identity},
+                       {QStringLiteral("label"), label},
+                       {QStringLiteral("key_type"), QStringLiteral("RSA")},
+                       {QStringLiteral("key_bits"), 2048u},
+                       {QStringLiteral("can_sign"), true},
+                       {QStringLiteral("protection"), QStringLiteral("pin")},
+                       {QStringLiteral("pin_id"), pinId},
+                       {QStringLiteral("activation_pending"), pending},
+                       {QStringLiteral("activatable"), activatable},
+                       {QStringLiteral("card_id"), QByteArrayLiteral("\x01")}};
+}
+
 // An operational Signing PIN whose on-card key still awaits bring-up — the
-// record the standalone "Activate signing key" recovery button targets.
+// record the standalone "Activate key" recovery button targets, with the key
+// it protects (`keyPendingSignKey()`).
 QVariantMap keyPendingSignRecord()
 {
     return QVariantMap{{QStringLiteral("id"), QStringLiteral("sign:0x81")},
                        {QStringLiteral("kind"), QStringLiteral("sign")},
                        {QStringLiteral("state"), QStringLiteral("operational")},
-                       {QStringLiteral("key_activatable"), true},
-                       {QStringLiteral("key_activation_pending"), true}};
+                       {QStringLiteral("protects"), QVariant::fromValue(QList<QByteArray>{kSignKey})}};
+}
+QVariantMap keyPendingSignKey()
+{
+    return keyRecord(kSignKey, QStringLiteral("sign:0x81"), QStringLiteral("Signing key"), /*pending=*/true,
+                     /*activatable=*/true);
 }
 
 // A transport User PIN whose on-card signing key still needs bringing up — the
-// record the "Activate…" verb targets with `activateKey=true`.
+// record the "Activate…" verb targets, naming that key once the keys are known
+// (`transportPinPendingKey()`).
 QVariantMap transportPinPendingKeyRecord()
 {
     return QVariantMap{{QStringLiteral("id"), QStringLiteral("user:0x86")},
                        {QStringLiteral("kind"), QStringLiteral("user")},
                        {QStringLiteral("state"), QStringLiteral("transport")},
                        {QStringLiteral("activatable"), true},
-                       {QStringLiteral("key_activation_pending"), true}};
+                       {QStringLiteral("protects"), QVariant::fromValue(QList<QByteArray>{kSignKey})}};
+}
+QVariantMap transportPinPendingKey()
+{
+    return keyRecord(kSignKey, QStringLiteral("user:0x86"), QStringLiteral("Signing key"), /*pending=*/true,
+                     /*activatable=*/true);
 }
 
 // A manageable card kicks ListCredentials on entering Loading; a non-empty result
@@ -905,6 +939,7 @@ TEST(CredentialController, ActivatePartialBringUpRendersKeyFailure)
     cfg.operationDelayMs = 60;
     cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
     cfg.credRecords = {transportPinPendingKeyRecord()};
+    cfg.keyRecords = {transportPinPendingKey()};
     Harness h(cfg, BusNames::UniqueAndWellKnown);
 
     auto client = std::make_shared<Client::AgentClient>();
@@ -923,17 +958,42 @@ TEST(CredentialController, ActivatePartialBringUpRendersKeyFailure)
     EXPECT_TRUE(ctl.resultMessage().contains(QStringLiteral("signing key"))) << ctl.resultMessage().toStdString();
 }
 
-// The standalone ActivateSigningKey recovery affordance: the verb
-// mints on the wire (Working), attributes its result to the SIGNING PIN (the
-// presented credential), and runs the mandatory post-mutation re-list — +2 ops.
-TEST(CredentialController, ActivateSigningKeyAttributedResultThenMandatoryRelist)
+// --- Keys: activation by identity and the key read --------------------------
+
+// Spins the event loop for @p ms, for a test that must prove nothing happens.
+void settle(int ms)
+{
+    (void)waitFor([]() { return false; }, ms);
+}
+
+// The `activationKeys` of the row with @p id, as the delegate reads them.
+QVariantList activationKeysOf(const Credentials::CredentialController& ctl, const QString& id)
+{
+    const Credentials::CredentialModel* m = ctl.credentials();
+    for (int row = 0; row < m->rowCount(); ++row) {
+        const QModelIndex at = m->index(row, 0);
+        if (m->data(at, Credentials::CredentialModel::IdRole).toString() == id) {
+            return m->data(at, Credentials::CredentialModel::ActivationKeysRole).toList();
+        }
+    }
+    return {};
+}
+
+QString hexOf(const QByteArray& identity)
+{
+    return QString::fromLatin1(identity.toHex());
+}
+
+// The combined step names the ONE key the transport PIN protects that is on
+// offer, by its identity, once the key read has described it.
+TEST(CredentialController, ActivateNamesTheOneKeyThePinProtects)
 {
     using State = Credentials::CredentialController::State;
     FakeAgent::Config cfg;
     cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
-    cfg.operationDelayMs = 60;
     cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
-    cfg.credRecords = {keyPendingSignRecord()};
+    cfg.credRecords = {transportPinPendingKeyRecord()};
+    cfg.keyRecords = {transportPinPendingKey()};
     Harness h(cfg, BusNames::UniqueAndWellKnown);
 
     auto client = std::make_shared<Client::AgentClient>();
@@ -941,22 +1001,443 @@ TEST(CredentialController, ActivateSigningKeyAttributedResultThenMandatoryRelist
     Credentials::CredentialController ctl(client);
     ctl.bindReader(h.readerPath());
     ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    EXPECT_TRUE(waitFor([&]() { return ctl.credentials()->combinedStepKey(QStringLiteral("user:0x86")).has_value(); }))
+        << "the key read after the listing describes the key the PIN protects";
 
-    // A wrong SIGN PIN at the prompter — the attribution must name it.
+    ctl.activate(QStringLiteral("user:0x86"));
+    ASSERT_TRUE(waitFor([&]() { return h.lastManagePinVerb() == QStringLiteral("activate_pin"); }));
+    EXPECT_EQ(h.lastManagePinOptions().value(QStringLiteral("activateKey")).toByteArray(), kSignKey)
+        << "the combined step must name the one key on offer by its identity";
+}
+
+// Two keys on offer behind one transport PIN: the combined step names neither
+// (no implicit choice); each is activated on its own afterwards.
+TEST(CredentialController, TwoKeysOnOfferForOnePinNameNoKeyInTheCombinedStep)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    QVariantMap pin = transportPinPendingKeyRecord();
+    pin.insert(QStringLiteral("protects"), QVariant::fromValue(QList<QByteArray>{kSignKey, kOtherKey}));
+    cfg.credRecords = {pin};
+    cfg.keyRecords = {transportPinPendingKey(),
+                      keyRecord(kOtherKey, QStringLiteral("user:0x86"), QStringLiteral("Other key"), /*pending=*/true,
+                                /*activatable=*/true)};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    Credentials::CredentialController ctl(client);
+    ctl.bindReader(h.readerPath());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    (void)waitFor([&]() { return h.operationCount() == 2; }, 1000);
+    settle(100); // the key read lands
+
+    EXPECT_FALSE(ctl.credentials()->combinedStepKey(QStringLiteral("user:0x86")).has_value());
+    ctl.activate(QStringLiteral("user:0x86"));
+    ASSERT_TRUE(waitFor([&]() { return h.lastManagePinVerb() == QStringLiteral("activate_pin"); }));
+    EXPECT_TRUE(h.lastManagePinOptions().value(QStringLiteral("activateKey")).toByteArray().isEmpty())
+        << "two keys on offer: the combined step names neither";
+}
+
+// The standalone activation sends the key's identity, attributes its result to
+// the PIN that guards the key (KeyInfo::pinId — here a User PIN, not a
+// presumed Signing PIN), and leaves the keys unknown until they are read again:
+// activation + re-list + key read = +3 operations.
+TEST(CredentialController, ActivateSigningKeySendsTheIdentityAndReadsTheKeysAgain)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.operationDelayMs = 30;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    QVariantMap user = userPinRecord();
+    user.insert(QStringLiteral("protects"), QVariant::fromValue(QList<QByteArray>{kSignKey}));
+    cfg.credRecords = {user};
+    cfg.keyRecords = {keyRecord(kSignKey, QStringLiteral("user:0x86"), QStringLiteral("Signing key"),
+                                /*pending=*/true, /*activatable=*/true)};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    Credentials::CredentialController ctl(client);
+    ctl.bindReader(h.readerPath());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    EXPECT_TRUE(waitFor([&]() { return activationKeysOf(ctl, QStringLiteral("user:0x86")).size() == 1; }))
+        << "the key on offer reaches the row once it is read";
+
+    // A wrong PIN at the prompter, so the attribution has something to name.
     h.mutateConfig([](FakeAgent::Config& c) {
         c.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("invalidPin")}};
     });
     const int opsBefore = h.operationCount();
-    ctl.activateSigningKey(QStringLiteral("sign:0x81"));
+    ctl.activateSigningKey(hexOf(kSignKey));
     EXPECT_EQ(ctl.state(), int(State::Working)) << "the verb enters Working synchronously";
 
-    // ActivateSigningKey op + mandatory re-list -> +2.
-    ASSERT_TRUE(waitFor([&]() { return h.operationCount() == opsBefore + 2; }))
-        << "a key activation is a mutation: it must re-list";
+    ASSERT_TRUE(waitFor([&]() { return h.operationCount() == opsBefore + 3; }))
+        << "activation + re-list + the key read the activation made stale";
+    EXPECT_EQ(h.lastActivateSigningKey(), kSignKey);
     ASSERT_TRUE(waitFor([&]() { return ctl.resultIsError(); }));
-    EXPECT_TRUE(ctl.resultMessage().contains(QStringLiteral("Signing PIN")))
-        << "attribution: the standalone key activation presents the Signing PIN — "
-        << ctl.resultMessage().toStdString();
+    EXPECT_TRUE(ctl.resultMessage().contains(QStringLiteral("User PIN")))
+        << "the result belongs to the PIN that guards the key — " << ctl.resultMessage().toStdString();
+    settle(200);
+    EXPECT_EQ(h.operationCount(), opsBefore + 3);
+}
+
+// An identity no row offers starts nothing: malformed hex, 31 bytes, or a key
+// the agent cannot activate.
+TEST(CredentialController, AnIdentityTheModelDoesNotOfferStartsNothing)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    QVariantMap sign = keyPendingSignRecord();
+    sign.insert(QStringLiteral("protects"), QVariant::fromValue(QList<QByteArray>{kSignKey, kOtherKey}));
+    cfg.credRecords = {sign};
+    cfg.keyRecords = {keyPendingSignKey(), keyRecord(kOtherKey, QStringLiteral("sign:0x81"), QStringLiteral("Other"),
+                                                     /*pending=*/true, /*activatable=*/false)};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    Credentials::CredentialController ctl(client);
+    ctl.bindReader(h.readerPath());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    (void)waitFor([&]() { return activationKeysOf(ctl, QStringLiteral("sign:0x81")).size() == 1; }, 1000);
+
+    const int opsBefore = h.operationCount();
+    ctl.activateSigningKey(QStringLiteral("zz") + hexOf(kSignKey).mid(2));
+    ctl.activateSigningKey(hexOf(kSignKey.left(31)));
+    ctl.activateSigningKey(hexOf(kOtherKey));
+    settle(300);
+    EXPECT_EQ(h.operationCount(), opsBefore) << "no identity the model does not offer may reach the agent";
+    EXPECT_EQ(ctl.state(), int(State::Ready));
+    EXPECT_TRUE(h.lastActivateSigningKey().isEmpty());
+}
+
+// The keys are read once per binding, after its first listing, and only on a
+// PKI card: a re-list after a mutation that named no key does not read them
+// again (+2), a new binding to another card does, and a card without PKI only
+// lists.
+TEST(CredentialController, KeysAreReadOnceAfterTheFirstListingOfABinding)
+{
+    using State = Credentials::CredentialController::State;
+    {
+        FakeAgent::Config cfg;
+        cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+        cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+        cfg.credRecords = {userPinRecord()};
+        Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+        auto client = std::make_shared<Client::AgentClient>();
+        ASSERT_TRUE(client->isAvailable());
+        Credentials::CredentialController ctl(client);
+        ctl.bindReader(h.readerPath());
+        ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+        EXPECT_EQ(h.operationCount(), 2) << "the first listing + the one key read";
+
+        const int opsBefore = h.operationCount();
+        ctl.changePin(QStringLiteral("user:0x86"));
+        ASSERT_TRUE(waitFor([&]() { return h.operationCount() == opsBefore + 2; }));
+        ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+        settle(200);
+        EXPECT_EQ(h.operationCount(), opsBefore + 2) << "a change that named no key does not read the keys again";
+
+        h.emitReaderArrivesEmpty();
+        const QString reader2 = QStringLiteral("/org/librescrs/Agent/reader/1");
+        ASSERT_TRUE(waitFor([&]() { return client->reader(reader2) != nullptr; }));
+        const QString card2 = h.emitArrivedReaderCardAdded(Client::Cap::PinManagement | Client::Cap::Pki);
+        ASSERT_TRUE(waitFor([&]() { return client->card(card2) != nullptr; }));
+        h.emitArrivedReaderHasCard();
+        ASSERT_TRUE(waitFor([&]() { return client->reader(reader2)->cardId() == card2; }));
+
+        const int opsAtRebind = h.operationCount();
+        ctl.bindReader(reader2);
+        ASSERT_TRUE(waitFor([&]() { return h.operationCount() == opsAtRebind + 2; }))
+            << "another card: its listing and its own key read";
+        settle(200);
+        EXPECT_EQ(h.operationCount(), opsAtRebind + 2);
+    }
+    {
+        FakeAgent::Config cfg;
+        cfg.capabilities = Client::Cap::PinManagement;
+        cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+        cfg.credRecords = {userPinRecord()};
+        Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+        auto client = std::make_shared<Client::AgentClient>();
+        ASSERT_TRUE(client->isAvailable());
+        Credentials::CredentialController ctl(client);
+        ctl.bindReader(h.readerPath());
+        ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+        settle(200);
+        EXPECT_EQ(h.operationCount(), 1) << "a card without PKI has no keys to read";
+    }
+}
+
+// The agent looks the key up in its last listing, which expires; a first
+// `unsupported` may only mean that. It is not shown: the window re-lists and
+// tries the same identity once more, and only that second outcome is final.
+// activation, list, the same activation, list, key read = exactly +5.
+TEST(CredentialController, AStaleAgentListingIsRefreshedAndTheActivationTriedOnce)
+{
+    using State = Credentials::CredentialController::State;
+    for (const bool secondSucceeds : {true, false}) {
+        SCOPED_TRACE(secondSucceeds ? "second attempt ok" : "two unsupported in a row");
+        FakeAgent::Config cfg;
+        cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+        cfg.holdOperations = true;
+        cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+        cfg.credRecords = {keyPendingSignRecord()};
+        cfg.keyRecords = {keyPendingSignKey()};
+        Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+        auto client = std::make_shared<Client::AgentClient>();
+        ASSERT_TRUE(client->isAvailable());
+        Credentials::CredentialController ctl(client);
+        ctl.bindReader(h.readerPath());
+        const auto releaseUntil = [&](auto pred) {
+            return waitFor([&]() {
+                h.releaseOperations();
+                return pred();
+            });
+        };
+        ASSERT_TRUE(releaseUntil([&]() { return ctl.state() == int(State::Ready); }));
+        EXPECT_TRUE(releaseUntil([&]() { return activationKeysOf(ctl, QStringLiteral("sign:0x81")).size() == 1; }));
+
+        bool sawError = false;
+        int opsAtFirstError = -1;
+        QObject::connect(&ctl, &Credentials::CredentialController::resultChanged, &ctl, [&]() {
+            if (ctl.resultIsError() && !sawError) {
+                sawError = true;
+                opsAtFirstError = h.operationCount();
+            }
+        });
+
+        h.mutateConfig([](FakeAgent::Config& c) {
+            c.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("unsupported")}};
+        });
+        const int opsBefore = h.operationCount();
+        ctl.activateSigningKey(hexOf(kSignKey));
+        ASSERT_TRUE(waitFor([&]() { return h.operationCount() == opsBefore + 1; }));
+        if (secondSucceeds) {
+            h.mutateConfig([](FakeAgent::Config& c) {
+                c.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+            });
+        }
+        EXPECT_TRUE(releaseUntil([&]() { return h.operationCount() == opsBefore + 5; }))
+            << "activation, list, the same activation, list, key read";
+        EXPECT_TRUE(releaseUntil([&]() { return ctl.state() == int(State::Ready); }));
+        // Drain: nothing more may start.
+        (void)waitFor(
+            [&]() {
+                h.releaseOperations();
+                return false;
+            },
+            300);
+        EXPECT_EQ(h.operationCount(), opsBefore + 5);
+        EXPECT_EQ(h.lastActivateSigningKey(), kSignKey) << "the retry names the same key";
+        if (secondSucceeds) {
+            EXPECT_FALSE(sawError) << "the first unsupported is never shown";
+        } else {
+            EXPECT_TRUE(sawError) << "the second unsupported is final and shown";
+            EXPECT_EQ(opsAtFirstError, opsBefore + 3) << "the error appears only after the second activation";
+        }
+    }
+}
+
+// A key read that fails leaves no dead end: the keys stay unknown, the PIN's own
+// Activate is still offered and names no key, and the next listing reads them
+// again. A read in flight survives a mutation of another PIN.
+TEST(CredentialController, AFailedOrCancelledKeysReadLeavesNoDeadEnd)
+{
+    using State = Credentials::CredentialController::State;
+    const QString transportId = QStringLiteral("user:0x86");
+    const QString signId = QStringLiteral("sign:0x81");
+    QVariantMap sign = keyPendingSignRecord();
+    sign.insert(QStringLiteral("can_change"), true);
+    sign.insert(QStringLiteral("protects"), QVariant::fromValue(QList<QByteArray>{kOtherKey}));
+    const QVariantMap signKey =
+        keyRecord(kOtherKey, signId, QStringLiteral("Signing key"), /*pending=*/true, /*activatable=*/true);
+    {
+        FakeAgent::Config cfg;
+        cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+        cfg.finalStatus = 2;        // the key read fails…
+        cfg.listingFinalStatus = 0; // …the listings do not
+        cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+        cfg.credRecords = {transportPinPendingKeyRecord(), sign};
+        cfg.keyRecords = {transportPinPendingKey(), signKey};
+        Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+        auto client = std::make_shared<Client::AgentClient>();
+        ASSERT_TRUE(client->isAvailable());
+        Credentials::CredentialController ctl(client);
+        ctl.bindReader(h.readerPath());
+        ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+        EXPECT_TRUE(waitFor([&]() { return h.operationCount() == 2; }, 1000)) << "the key read was attempted";
+        settle(150);
+        EXPECT_EQ(ctl.state(), int(State::Ready)) << "a failed key read does not change the window";
+        EXPECT_TRUE(activationKeysOf(ctl, signId).isEmpty());
+
+        const QModelIndex transportRow = ctl.credentials()->index(0, 0);
+        EXPECT_TRUE(ctl.credentials()->data(transportRow, Credentials::CredentialModel::ActivatableRole).toBool())
+            << "the PIN's Activate is still offered";
+        ctl.activate(transportId);
+        ASSERT_TRUE(waitFor([&]() { return h.lastManagePinVerb() == QStringLiteral("activate_pin"); }));
+        EXPECT_TRUE(h.lastManagePinOptions().value(QStringLiteral("activateKey")).toByteArray().isEmpty())
+            << "with the keys unknown the combined step names no key";
+        ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+        settle(150);
+
+        h.mutateConfig([](FakeAgent::Config& c) { c.finalStatus = 0; });
+        ctl.changePin(signId);
+        EXPECT_TRUE(waitFor([&]() { return activationKeysOf(ctl, signId).size() == 1; }))
+            << "the next listing reads the keys again, and this time they arrive";
+    }
+    {
+        FakeAgent::Config cfg;
+        cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+        cfg.holdOperations = true;
+        cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+        cfg.credRecords = {transportPinPendingKeyRecord(), sign};
+        cfg.keyRecords = {transportPinPendingKey(), signKey};
+        Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+        auto client = std::make_shared<Client::AgentClient>();
+        ASSERT_TRUE(client->isAvailable());
+        Credentials::CredentialController ctl(client);
+        ctl.bindReader(h.readerPath());
+        ASSERT_TRUE(waitFor([&]() {
+            h.releaseOperations();
+            return ctl.state() == int(State::Ready);
+        }));
+        EXPECT_TRUE(waitFor([&]() { return h.operationCount() == 2; }, 1000)) << "the key read is in flight";
+
+        ctl.changePin(signId); // a mutation while the key read is still open
+        ASSERT_TRUE(waitFor([&]() { return h.operationCount() == 3; }));
+        EXPECT_TRUE(waitFor([&]() {
+            h.releaseOperations();
+            return activationKeysOf(ctl, signId).size() == 1 && ctl.state() == int(State::Ready);
+        })) << "the key read in flight survives the mutation and lands";
+        EXPECT_EQ(h.cancelledOperationCount(), 0) << "nothing cancelled the key read";
+        EXPECT_EQ(h.operationCount(), 4) << "list, key read, change, re-list — the keys were not read twice";
+    }
+}
+
+// The first `unsupported` of a standalone activation is held back for a retry
+// after a fresh listing. When that listing fails, there is no retry to run: the
+// held outcome is shown after all, and the window then rests on ReadFailed.
+TEST(CredentialController, AHeldActivationOutcomeIsShownWhenTheRelistFails)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    cfg.credRecords = {keyPendingSignRecord()};
+    cfg.keyRecords = {keyPendingSignKey()};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    Credentials::CredentialController ctl(client);
+    ctl.bindReader(h.readerPath());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    ASSERT_TRUE(waitFor([&]() { return activationKeysOf(ctl, QStringLiteral("sign:0x81")).size() == 1; }));
+
+    QList<int> states;
+    QObject::connect(&ctl, &Credentials::CredentialController::stateChanged, &ctl,
+                     [&states, &ctl]() { states.append(ctl.state()); });
+    h.mutateConfig([](FakeAgent::Config& c) {
+        c.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("unsupported")}};
+        c.listingFinalStatus = 2; // the re-list after the activation fails
+    });
+    const int opsBefore = h.operationCount();
+    ctl.activateSigningKey(hexOf(kSignKey));
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::ReadFailed); }));
+    settle(200);
+    EXPECT_EQ(h.operationCount(), opsBefore + 2) << "the activation and the failed re-list; no retry without ids";
+    EXPECT_TRUE(ctl.resultIsError()) << "the held unsupported is the activation's outcome after all";
+    EXPECT_FALSE(ctl.resultMessage().isEmpty());
+    const qsizetype result = states.indexOf(int(State::Result));
+    ASSERT_GE(result, 0) << "the held outcome is shown";
+    EXPECT_GT(states.lastIndexOf(int(State::ReadFailed)), result) << "and the read failure after it";
+    EXPECT_EQ(ctl.state(), int(State::ReadFailed));
+}
+
+// A new binding reaps the previous card's key read still in flight (the agent
+// is told to cancel it) and forgets that card's keys, so the next card's PINs
+// are never shown against them.
+TEST(CredentialController, ANewBindingReapsTheKeyReadAndForgetsTheKeys)
+{
+    using State = Credentials::CredentialController::State;
+    const QString signId = QStringLiteral("sign:0x81");
+    const QString reader2 = QStringLiteral("/org/librescrs/Agent/reader/1");
+    const auto addSecondCard = [&reader2](Harness& h, Client::AgentClient& client) {
+        h.emitReaderArrivesEmpty();
+        EXPECT_TRUE(waitFor([&]() { return client.reader(reader2) != nullptr; }));
+        const QString card2 = h.emitArrivedReaderCardAdded(Client::Cap::PinManagement | Client::Cap::Pki);
+        EXPECT_TRUE(waitFor([&]() { return client.card(card2) != nullptr; }));
+        h.emitArrivedReaderHasCard();
+        EXPECT_TRUE(waitFor([&]() { return client.reader(reader2)->cardId() == card2; }));
+    };
+    {
+        SCOPED_TRACE("a key read in flight is cancelled");
+        FakeAgent::Config cfg;
+        cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+        cfg.holdOperations = true;
+        cfg.credRecords = {keyPendingSignRecord()};
+        cfg.keyRecords = {keyPendingSignKey()};
+        Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+        auto client = std::make_shared<Client::AgentClient>();
+        ASSERT_TRUE(client->isAvailable());
+        addSecondCard(h, *client);
+        Credentials::CredentialController ctl(client);
+        ctl.bindReader(h.readerPath());
+        ASSERT_TRUE(waitFor([&]() { return h.operationCount() == 1; }));
+        h.releaseOperations(); // the listing only
+        ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+        ASSERT_TRUE(waitFor([&]() { return h.operationCount() == 2; })) << "the key read is in flight";
+        ASSERT_EQ(h.cancelledOperationCount(), 0);
+
+        ctl.bindReader(reader2);
+        EXPECT_TRUE(waitFor([&]() { return h.cancelledOperationCount() == 1; }))
+            << "the previous card's key read is cancelled agent-side";
+        h.releaseOperations();
+        settle(200);
+        h.releaseOperations();
+        EXPECT_TRUE(waitFor([&]() { return activationKeysOf(ctl, signId).size() == 1; }))
+            << "the new card's own key read runs";
+    }
+    {
+        SCOPED_TRACE("the previous card's keys are forgotten");
+        FakeAgent::Config cfg;
+        cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+        cfg.credRecords = {keyPendingSignRecord()};
+        cfg.keyRecords = {keyPendingSignKey()};
+        Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+        auto client = std::make_shared<Client::AgentClient>();
+        ASSERT_TRUE(client->isAvailable());
+        addSecondCard(h, *client);
+        Credentials::CredentialController ctl(client);
+        ctl.bindReader(h.readerPath());
+        ASSERT_TRUE(waitFor([&]() { return activationKeysOf(ctl, signId).size() == 1; }));
+
+        // The second card lists the same PIN ids; its own key read is held, so
+        // only keys left over from the first card could fill the row.
+        h.mutateConfig([](FakeAgent::Config& c) { c.holdOperations = true; });
+        const int opsAtRebind = h.operationCount();
+        ctl.bindReader(reader2);
+        ASSERT_TRUE(waitFor([&]() { return h.operationCount() == opsAtRebind + 1; }));
+        h.releaseOperations(); // the listing only
+        ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+        ASSERT_TRUE(waitFor([&]() { return h.operationCount() == opsAtRebind + 2; })) << "its key read is held";
+        EXPECT_TRUE(activationKeysOf(ctl, signId).isEmpty()) << "the first card's keys are not the second card's";
+        h.releaseOperations();
+    }
 }
 
 // A capability desync — the client's cached card capabilities still advertise
@@ -1100,8 +1581,8 @@ TEST(CredentialController, CtorDoesNotProbeBeforeExplicitBindTarget)
     ctl.bindReader(reader2);
     ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
     EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake2")) << "the explicit target wins, not the fallback";
-    EXPECT_EQ(h.operationCount(), 1) << "exactly ONE ListCredentials — the target card's; zero on the non-target card "
-                                        "(the deferred first classify must not double-list either)";
+    EXPECT_EQ(h.operationCount(), 2) << "exactly ONE ListCredentials + the one key read — the target card's; zero on "
+                                        "the non-target card (the deferred first classify must not double-list either)";
 }
 
 // Cancel-on-retarget: a re-target that abandons an in-flight list

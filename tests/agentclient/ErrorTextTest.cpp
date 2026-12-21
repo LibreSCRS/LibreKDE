@@ -3,6 +3,8 @@
 
 #include "ErrorText.h"
 
+#include <LibreSCRS/AgentClient/FailureCopy.h>
+
 #include <gtest/gtest.h>
 
 #include <ostream>
@@ -180,4 +182,15 @@ TEST(ErrorText, ForCodeIsTheCodesOwnCopy)
     EXPECT_EQ(forCode(ErrorCode::None, fallback), fallback);
     EXPECT_EQ(forCode(ErrorCode::None, QString()), QString());
     EXPECT_NE(forCode(ErrorCode::SigningEngineError, fallback), fallback);
+}
+
+// KeyNotActive covers more than one cause, so its sentence is the one every
+// client of the agent shares, translated and never made more specific; in the
+// source language it is that sentence word for word.
+TEST(ErrorText, KeyNotActiveHasItsOwnSentence)
+{
+    const QString shared = LibreSCRS::AgentClient::errorCodeSentence(ErrorCode::KeyNotActive);
+    ASSERT_FALSE(shared.isEmpty());
+    EXPECT_EQ(forCode(ErrorCode::KeyNotActive, QStringLiteral("agent detail")), shared);
+    EXPECT_EQ(forOutcome(ErrorCode::KeyNotActive, CallError::None, kNoKey, QString()), shared);
 }

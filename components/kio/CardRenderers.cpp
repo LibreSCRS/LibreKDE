@@ -81,6 +81,7 @@ RenderLabels defaultRenderLabels()
     l.labelPurpose = QStringLiteral("Purpose");
     l.labelExtendedKeyUsage = QStringLiteral("Extended Key Usage");
     l.labelSigningCapable = QStringLiteral("Signing capable");
+    l.labelKeyOnCard = QStringLiteral("Key on card");
     l.labelTrust = QStringLiteral("Trust");
     l.labelQualified = QStringLiteral("Qualified");
     l.labelChain = QStringLiteral("Chain");
@@ -94,6 +95,7 @@ RenderLabels defaultRenderLabels()
     l.valueAuthNone = QStringLiteral("None");
     l.capIdentity = QStringLiteral("Identity");
     l.capPinManagement = QStringLiteral("PIN management");
+    l.valueKeyMismatch = QStringLiteral("View only — does not match the key on the card");
     return l;
 }
 
@@ -205,6 +207,12 @@ QString renderCertInfoTxt(const LibreSCRS::AgentClient::CertificateInfo& cert, c
     }
 
     line(labels.labelSigningCapable, cert.signingCapable ? labels.valueYes : labels.valueNo);
+    // Only for a certificate whose public key differs from the card's own: it
+    // is for display, no key is on offer. Every other certificate's file stays
+    // exactly as it was.
+    if (cert.pairing == LibreSCRS::AgentClient::CertificatePairing::KeyMismatch) {
+        line(labels.labelKeyOnCard, labels.valueKeyMismatch);
+    }
 
     // The client hands back a deduced `trust` verdict, but rendering it needs a
     // localized name per verdict and none exists yet — so this line still says

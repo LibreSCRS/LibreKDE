@@ -94,6 +94,7 @@ constexpr std::optional<Kind> expectedKindFor(ErrorCode code) noexcept
     case ErrorCode::InvalidDocument:
     case ErrorCode::EntryExpired:
     case ErrorCode::SigningEngineError:
+    case ErrorCode::KeyNotActive:
         return Kind::Localized;
     }
     return std::nullopt; // past the enumerated tail (used to probe beyond it)
@@ -123,7 +124,7 @@ constexpr std::uint32_t kClassifiedCount = classifiedCount();
 //     derived count outgrew the anchor.
 // So neither check is redundant with the other, and the pair is what remains of
 // the growth gate in this repo now that the taxonomy is not declared here.
-static_assert(kClassifiedCount == static_cast<std::uint32_t>(ErrorCode::EntryExpired) + 1u,
+static_assert(kClassifiedCount == static_cast<std::uint32_t>(ErrorCode::KeyNotActive) + 1u,
               "classification switch out of step with the ErrorCode tail; move this anchor to the new last "
               "enumerator and classify the new code in expectedKindFor() in the same change");
 
