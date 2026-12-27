@@ -61,3 +61,45 @@ libreagent_private_session_bus(CardSelectionTest)
 libreagent_gtest_discover_tests(CardSelectionTest
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANGUAGE=en;${LIBREAGENT_PRIVATE_BUS_ENV}"
     PROPERTIES TIMEOUT 120)
+
+# The QtWidgets questions of the sign flow. Its own main() (a QApplication), so
+# it links the harness without the shared entry point.
+add_executable(SignSeamsTest
+    SignSeamsTest.cpp
+)
+set_target_properties(SignSeamsTest PROPERTIES AUTOMOC ON)
+target_link_libraries(SignSeamsTest PRIVATE
+    GTest::gtest
+    LibreAgent::ClientQt
+    librekde-test-support
+    librekde-signing
+    Qt6::Core Qt6::DBus Qt6::Test Qt6::Widgets
+)
+target_compile_features(SignSeamsTest PRIVATE cxx_std_23)
+libreagent_private_session_bus(SignSeamsTest)
+libreagent_gtest_discover_tests(SignSeamsTest
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANGUAGE=en;${LIBREAGENT_PRIVATE_BUS_ENV}"
+    PROPERTIES TIMEOUT 120)
+
+# The share action's own job, from the plugin of this build, loaded as Purpose
+# loads it.
+add_executable(SignPurposeJobTest
+    SignPurposeJobTest.cpp
+)
+target_compile_definitions(SignPurposeJobTest PRIVATE
+    LIBREKDE_PURPOSE_PLUGIN="$<TARGET_FILE:librescrs_sign_purpose>"
+)
+target_link_libraries(SignPurposeJobTest PRIVATE
+    GTest::gtest
+    LibreAgent::ClientQt
+    librekde-test-support
+    librekde-test-main
+    KF6::CoreAddons KF6::Purpose
+    Qt6::Core Qt6::DBus Qt6::Test
+)
+add_dependencies(SignPurposeJobTest librescrs_sign_purpose)
+target_compile_features(SignPurposeJobTest PRIVATE cxx_std_23)
+libreagent_private_session_bus(SignPurposeJobTest)
+libreagent_gtest_discover_tests(SignPurposeJobTest
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANGUAGE=en;${LIBREAGENT_PRIVATE_BUS_ENV}"
+    PROPERTIES TIMEOUT 120)

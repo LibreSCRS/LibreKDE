@@ -16,34 +16,34 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
 "n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
-#: components/credentials/src/CredentialController.cpp:614
+#: components/credentials/src/CredentialController.cpp:683
 #, kde-format
 msgctxt "unblock sheet: %1 PUK name, %2/%3 remaining/total unblocks"
 msgid "%1: %2 of %3 unblocks left"
 msgstr "%1: %2 од %3 деблокирања"
 
-#: components/credentials/src/CredentialController.cpp:620
+#: components/credentials/src/CredentialController.cpp:689
 #, kde-format
 msgctxt "unblock sheet: %1 PUK name, %2 remaining unblocks"
 msgid "%1: %2 unblocks left"
 msgstr "%1: %2 деблокирања"
 
-#: components/credentials/src/CredentialController.cpp:844
+#: components/credentials/src/CredentialController.cpp:913
 #, kde-format
 msgid "The card's credentials changed; the list was refreshed."
 msgstr "Акредитиви картице су се променили; листа је освежена."
 
-#: components/credentials/src/CredentialController.cpp:853
+#: components/credentials/src/CredentialController.cpp:922
 #, kde-format
 msgid "Please wait a moment before trying again."
 msgstr "Сачекајте тренутак пре поновног покушаја."
 
-#: components/credentials/src/CredentialController.cpp:869
+#: components/credentials/src/CredentialController.cpp:938
 #, kde-format
 msgid "The card refused the request."
 msgstr "Картица је одбила захтев."
 
-#: components/credentials/src/CredentialController.cpp:893
+#: components/credentials/src/CredentialController.cpp:962
 #, kde-format
 msgid "The action could not be started."
 msgstr "Радњу није могуће покренути."
@@ -73,8 +73,8 @@ msgid "Uses: %1"
 msgstr "Употребе: %1"
 
 # --- components/credentials/src (credentials window C++) --------------------
-#: components/credentials/qml/Main.qml:37
 #: components/credentials/src/main.cpp:30
+#: components/credentials/qml/Main.qml:37
 #, kde-format
 msgctxt "@title"
 msgid "Card Credentials"
@@ -339,43 +339,43 @@ msgid "%1 — contact"
 msgstr "%1 — контактни"
 
 # --- components/plasmoid/src/SmartCardHandler.cpp --
-#: components/plasmoid/src/SmartCardHandler.cpp:1402
+#: components/plasmoid/src/SmartCardHandler.cpp:1526
 #, kde-format
 msgctxt "@info:status reading data from the card"
 msgid "Reading card…"
 msgstr "Читам картицу…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1404
+#: components/plasmoid/src/SmartCardHandler.cpp:1528
 #, kde-format
 msgctxt "@info:status waiting for PIN/CAN in the secure prompt"
 msgid "Waiting for input…"
 msgstr "Чекам унос…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1406
+#: components/plasmoid/src/SmartCardHandler.cpp:1530
 #, kde-format
 msgctxt "@info:status verifying the entered secret on the card"
 msgid "Verifying…"
 msgstr "Проверавам…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1408
+#: components/plasmoid/src/SmartCardHandler.cpp:1532
 #, kde-format
 msgctxt "@info:status producing the signature on the card"
 msgid "Signing…"
 msgstr "Потписујем…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1410
+#: components/plasmoid/src/SmartCardHandler.cpp:1534
 #, kde-format
 msgctxt "@info:status attaching a trusted timestamp"
 msgid "Adding timestamp…"
 msgstr "Додајем временски жиг…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1413
+#: components/plasmoid/src/SmartCardHandler.cpp:1537
 #, kde-format
 msgctxt "@info:status waiting behind another operation on the same card"
 msgid "Waiting for another operation on this card…"
 msgstr "Чекам другу операцију на овој картици…"
 
-#: components/plasmoid/src/SmartCardHandler.cpp:1420
+#: components/plasmoid/src/SmartCardHandler.cpp:1544
 #, kde-format
 msgctxt "@info:status generic in-progress card operation"
 msgid "Working…"
@@ -415,11 +415,47 @@ msgctxt "@info:status user cancelled the card chooser"
 msgid "Signing was cancelled."
 msgstr "Потписивање је отказано."
 
-#: components/purpose/librescrs_sign_purpose.cpp:86
+#: components/purpose/librescrs_sign_purpose.cpp:88
+#, kde-format
+msgctxt "@info:status a card is in the reader but not yet readable"
+msgid "Detecting a card… Try again in a moment."
+msgstr "Откривање картице… Покушајте поново за који тренутак."
+
+#: components/purpose/librescrs_sign_purpose.cpp:91
 #, kde-format
 msgctxt "@info:status"
 msgid "Insert a smart card that supports signing."
 msgstr "Убаците паметну картицу која подржава потписивање."
+
+#: shared/agentclient/CertificateText.cpp:20
+#, kde-format
+msgctxt "@item what a certificate is for"
+msgid "Qualified electronic signature"
+msgstr "Квалификовани електронски потпис"
+
+#: shared/agentclient/CertificateText.cpp:22
+#, kde-format
+msgctxt "@item what a certificate is for"
+msgid "Signature"
+msgstr "Потпис"
+
+#: shared/agentclient/CertificateText.cpp:24
+#, kde-format
+msgctxt "@item what a certificate is for"
+msgid "Authentication"
+msgstr "Аутентификација"
+
+#: shared/agentclient/CertificateText.cpp:56
+#, kde-format
+msgctxt "@item who issued a certificate"
+msgid "issuer: %1"
+msgstr "издавалац: %1"
+
+#: shared/agentclient/CertificateText.cpp:62
+#, kde-format
+msgctxt "@item a certificate's expiry date"
+msgid "valid until %1"
+msgstr "важи до %1"
 
 # --- shared/agentclient/CredentialText.cpp (credential kinds/states/outcomes)
 #: shared/agentclient/CredentialText.cpp:23
@@ -1340,38 +1376,44 @@ msgid "Unknown"
 msgstr "Непознато"
 
 # --- shared/signing/SignSeams.cpp -------------------------------------------
-#: shared/signing/SignSeams.cpp:103
+#: shared/signing/SignSeams.cpp:99
 #, kde-format
 msgctxt "@title:window"
 msgid "Choose a Signing Certificate"
 msgstr "Избор сертификата за потписивање"
 
-#: shared/signing/SignSeams.cpp:104
+#: shared/signing/SignSeams.cpp:100
 #, kde-format
 msgctxt "@label:listbox"
 msgid "This card has several signing certificates. Choose one:"
 msgstr "Ова картица има више сертификата за потписивање. Изаберите један:"
 
-#: shared/signing/SignSeams.cpp:130
+#: shared/signing/SignSeams.cpp:134
+#, kde-format
+msgctxt "@item:inlistbox %1 is the card reader; its card cannot be chosen yet"
+msgid "%1 — still being recognised"
+msgstr "%1 — још се препознаје"
+
+#: shared/signing/SignSeams.cpp:140
 #, kde-format
 msgctxt "@title:window"
 msgid "Choose a Card to Sign With"
 msgstr "Избор картице за потписивање"
 
-#: shared/signing/SignSeams.cpp:131
+#: shared/signing/SignSeams.cpp:141
 #, kde-format
 msgctxt "@label:listbox"
-msgid "More than one card can sign. Choose one:"
-msgstr "Више картица може да потпише. Изаберите једну:"
+msgid "There is more than one card. Choose the one to sign with:"
+msgstr "Има више картица. Изаберите ону којом потписујете:"
 
 # --- shared/signing/SignJob.cpp --------------------------------------------
-#: shared/signing/SignJob.cpp:138
+#: shared/signing/SignJob.cpp:140
 #, kde-format
 msgctxt "@info:status sign failed"
 msgid "No smart card is available for signing."
 msgstr "Ниједна паметна картица није доступна за потписивање."
 
-#: shared/signing/SignJob.cpp:146
+#: shared/signing/SignJob.cpp:148
 #, kde-format
 msgctxt "@info:status card has no PKI capability"
 msgid "This card does not support signing."
@@ -1380,44 +1422,44 @@ msgstr "Ова картица не подржава потписивање."
 #. i18n. (The generic
 #. ErrorText::CapabilityMissing is "the requested operation"; here we know
 #. the operation is signing, so we phrase it precisely.)
-#: shared/signing/SignJob.cpp:228
+#: shared/signing/SignJob.cpp:230
 #, kde-format
 msgctxt "@info:status no signing certificate on the card"
 msgid "This card does not support signing."
 msgstr "Ова картица не подржава потписивање."
 
-#: shared/signing/SignJob.cpp:238
+#: shared/signing/SignJob.cpp:244 shared/signing/SignJob.cpp:286
 #, kde-format
 msgctxt "@info:status user cancelled the certificate chooser"
 msgid "Signing was cancelled."
 msgstr "Потписивање је отказано."
 
-#: shared/signing/SignJob.cpp:266
+#: shared/signing/SignJob.cpp:134
 #, kde-format
 msgctxt "@info:status sign failed, card removed during selection"
 msgid "The smart card was removed before signing could start."
 msgstr ""
 "Паметна картица је извађена пре него што је потписивање могло да почне."
 
-#: shared/signing/SignJob.cpp:274
+#: shared/signing/SignJob.cpp:313
 #, kde-format
 msgctxt "@info:status sign failed to open input"
 msgid "Could not open the file to sign."
 msgstr "Није могуће отворити фајл за потписивање."
 
-#: shared/signing/SignJob.cpp:356
+#: shared/signing/SignJob.cpp:395
 #, kde-format
 msgctxt "@info:status sign failed to write output"
 msgid "Could not write the signed file %1."
 msgstr "Није могуће уписати потписани фајл %1."
 
-#: shared/signing/SignJob.cpp:345
+#: shared/signing/SignJob.cpp:384
 #, kde-format
 msgctxt "@info:status sign failed: every name for the output is taken"
 msgid "There is no free name left for the signed copy of %1."
 msgstr "Нема слободног имена за потписану копију фајла %1."
 
-#: shared/signing/SignJob.cpp:350
+#: shared/signing/SignJob.cpp:389
 #, kde-format
 msgctxt "@info:status sign failed: the signature arrived with no content"
 msgid "The signature for %1 came back empty, so no signed file was saved."
@@ -1481,7 +1523,7 @@ msgid "Operation in progress"
 msgstr "Операција је у току"
 
 #: components/credentials/qml/Dashboard.qml:107
-#: components/credentials/qml/StateMessage.qml:87
+#: components/credentials/qml/StateMessage.qml:96
 #: components/credentials/qml/UnblockConfirmSheet.qml:43
 msgctxt "@action:button"
 msgid "Cancel"
@@ -1503,9 +1545,14 @@ msgctxt "@info:status the reader whose card this window manages"
 msgid "Reader: %1"
 msgstr "Читач: %1"
 
-#: components/credentials/qml/StateMessage.qml:34
+#: components/credentials/qml/StateMessage.qml:35
 msgid "The smart-card service isn't installed."
 msgstr "Сервис за паметне картице није инсталиран."
+
+#: components/credentials/qml/StateMessage.qml:38
+msgctxt "@info a card is in the reader but not yet readable"
+msgid "Detecting a card…"
+msgstr "Откривање картице…"
 
 #: components/kio/CardWorkerLogic.cpp:241
 #, kde-format
@@ -1513,43 +1560,64 @@ msgctxt "@info %1 is the address of the installation guide"
 msgid "The smart-card service isn't installed. To install it, see %1"
 msgstr "Сервис за паметне картице није инсталиран. Упутство за инсталацију: %1"
 
-#: components/credentials/qml/StateMessage.qml:74
+#: components/plasmoid/src/SmartCardHandler.cpp:730
+#, kde-format
+msgctxt "@info:status %1 is the card reader"
+msgid "The card in %1 was removed or replaced while you were choosing the file. Nothing was signed."
+msgstr "Картица у читачу %1 је извађена или замењена док сте бирали фајл. Ништа није потписано."
+
+#: components/credentials/qml/StateMessage.qml:83
 msgctxt "@action:button start smart card service"
 msgid "Start service"
 msgstr "Покрени сервис"
 
-#: components/credentials/qml/StateMessage.qml:81
+#: components/credentials/qml/StateMessage.qml:90
 msgctxt "@action:button open online installation help"
 msgid "Installation help"
 msgstr "Помоћ за инсталацију"
 
+#: components/credentials/qml/StateMessage.qml:114
+msgctxt "@info above buttons naming the readers that hold a card"
+msgid "Or manage the card in another reader:"
+msgstr "Или управљајте картицом у другом читачу:"
+
 #: components/kio/CardWorkerLogic.cpp:237
-#: components/credentials/qml/StateMessage.qml:33
+#: components/credentials/qml/StateMessage.qml:34
 msgid "The smart-card service isn't running."
 msgstr "Сервис за паметне картице није покренут."
 
-#: components/credentials/qml/StateMessage.qml:42
+#: components/credentials/qml/StateMessage.qml:45
 msgctxt "@info %1 is the reader name"
 msgid "Insert the card in reader %1."
 msgstr "Убаците картицу у читач %1."
 
-#: components/credentials/qml/StateMessage.qml:44
+#: components/credentials/qml/StateMessage.qml:47
 msgid "Insert the card in the reader."
 msgstr "Убаците картицу у читач."
 
-#: components/credentials/qml/StateMessage.qml:46
+#: components/credentials/qml/StateMessage.qml:49
+msgctxt "@info the card reader this window was opened for"
+msgid "The reader isn't connected."
+msgstr "Читач није прикључен."
+
+#: components/credentials/qml/StateMessage.qml:51
+msgctxt "@info several readers hold a card"
+msgid "Which card do you want to manage?"
+msgstr "Којом картицом желите да управљате?"
+
+#: components/credentials/qml/StateMessage.qml:53
 msgid "This card doesn't support credential management here."
 msgstr "Ова картица не подржава управљање акредитивима овде."
 
-#: components/credentials/qml/StateMessage.qml:48
+#: components/credentials/qml/StateMessage.qml:55
 msgid "Reading credentials…"
 msgstr "Читам акредитиве…"
 
-#: components/credentials/qml/StateMessage.qml:50
+#: components/credentials/qml/StateMessage.qml:57
 msgid "No manageable credentials on this card."
 msgstr "Нема акредитива за управљање на овој картици."
 
-#: components/credentials/qml/StateMessage.qml:52
+#: components/credentials/qml/StateMessage.qml:59
 msgid ""
 "The card's credentials couldn't be read. Try removing and reinserting the "
 "card."

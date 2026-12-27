@@ -83,6 +83,23 @@ libreagent_gtest_discover_tests(CredentialsE2ETest
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANGUAGE=en;${LIBREAGENT_PRIVATE_BUS_ENV}"
     PROPERTIES TIMEOUT 120)
 
+# The choice of a reader in the window's own QML, made with the mouse. It loads
+# the window as the program does and has its own main() (a QApplication: the
+# window's controls style may be a QtWidgets one).
+add_executable(ReaderChoiceViewTest
+    ReaderChoiceViewTest.cpp
+)
+target_link_libraries(ReaderChoiceViewTest PRIVATE
+    GTest::gtest credentials-core credentials-coreplugin LibreAgent::ClientQt
+    librekde-test-support KF6::I18n
+    Qt6::Core Qt6::DBus Qt6::Qml Qt6::Quick Qt6::Test Qt6::Widgets
+)
+target_compile_features(ReaderChoiceViewTest PRIVATE cxx_std_23)
+libreagent_private_session_bus(ReaderChoiceViewTest)
+libreagent_gtest_discover_tests(ReaderChoiceViewTest
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_CONTROLS_STYLE=Basic;LANGUAGE=en;QT_FORCE_STDERR_LOGGING=1;${LIBREAGENT_PRIVATE_BUS_ENV}"
+    PROPERTIES TIMEOUT 120)
+
 # Credential guidance/state resolver — proves the two frozen guidance keys the
 # agent emits (librescrs.pin.blocked.issuer / .keyActivation.issuer) and a state
 # label resolve to the real Serbian strings end-to-end, and that an unknown key

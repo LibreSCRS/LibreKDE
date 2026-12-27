@@ -116,3 +116,25 @@ librekde_activatable_agent_bus(AgentControlClickTest)
 libreagent_gtest_discover_tests(AgentControlClickTest
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANGUAGE=en;QT_FORCE_STDERR_LOGGING=1;${LIBREAGENT_PRIVATE_BUS_ENV}"
     PROPERTIES TIMEOUT 120)
+
+# The certificate question in the widget's own QML, answered with the mouse. As
+# above, the plugin of this build is the component; the agent is the shared
+# double on a private bus.
+add_executable(SignQuestionViewTest
+    SignQuestionViewTest.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/PlasmoidTestMain.cpp
+)
+target_compile_definitions(SignQuestionViewTest PRIVATE
+    LIBREKDE_QML_IMPORT_DIR="${CMAKE_BINARY_DIR}/qml"
+    LIBREKDE_PLASMOID_UI_DIR="${CMAKE_SOURCE_DIR}/components/plasmoid/package/contents/ui"
+)
+target_link_libraries(SignQuestionViewTest
+    PRIVATE GTest::gtest LibreAgent::ClientQt librekde-test-support
+            Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::DBus Qt6::Test
+)
+target_compile_features(SignQuestionViewTest PRIVATE cxx_std_23)
+add_dependencies(SignQuestionViewTest librekde-plasmoidplugin)
+libreagent_private_session_bus(SignQuestionViewTest)
+libreagent_gtest_discover_tests(SignQuestionViewTest
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANGUAGE=en;QT_FORCE_STDERR_LOGGING=1;${LIBREAGENT_PRIVATE_BUS_ENV}"
+    PROPERTIES TIMEOUT 120)

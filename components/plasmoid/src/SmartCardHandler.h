@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace LibreSCRS::AgentClient {
 class AgentClient;
@@ -161,6 +162,23 @@ class SmartCardHandler : public QObject
     /// reader that has not signed, whose result was dismissed, or whose card
     /// has since been swapped.
     Q_PROPERTY(QVariantMap signResult READ signResult NOTIFY signResultChanged)
+    /// The certificate question of the DISPLAYED reader's sign: the signing
+    /// certificates the user has to choose from, in the agent's order, each
+    /// { "certId", "name", "purpose", "issuer", "validUntil" } with an empty
+    /// string for what the agent did not say. Empty when nothing is asked,
+    /// which includes a card with one signing certificate. The sign is in
+    /// flight (`signingBusy`) while it is open. Reader-scoped like the rest of
+    /// the sign surfaces: another reader's question neither shows here nor
+    /// blocks this one.
+    Q_PROPERTY(QVariantList signQuestion READ signQuestion NOTIFY signQuestionChanged)
+    /// Raw names of the readers whose certificate question is open, sorted, the
+    /// displayed one included. A sign on a reader the user turned away from
+    /// would otherwise wait with nothing on the screen saying so.
+    Q_PROPERTY(QStringList readersAwaitingAnswer READ readersAwaitingAnswer NOTIFY readersAwaitingAnswerChanged)
+    /// Why a chosen file was not signed when the card it was chosen for has
+    /// gone; empty otherwise. The one sign message that is widget-scoped: the
+    /// card it is about is not there to show it on.
+    Q_PROPERTY(QString signNotice READ signNotice NOTIFY signNoticeChanged)
     /// Current phase of the in-flight identity READ as an OperationPhase int;
     /// drives the read spinner's status line (IdentityView / PreAuthState).
     /// Reset to Created(0) when a new read starts. A read belongs to the
@@ -296,6 +314,21 @@ public:
     ///        property). Never null: a reader with nothing to report answers
     ///        with `outcome` = None.
     [[nodiscard]] QVariantMap signResult() const;
+    /// @brief The DISPLAYED reader's open certificate question (see the
+    ///        `signQuestion` property).
+    [[nodiscard]] QVariantList signQuestion() const;
+    /// @brief The readers with an open question (see the property).
+    [[nodiscard]] QStringList readersAwaitingAnswer() const;
+    [[nodiscard]] QString signNotice() const
+    {
+        return m_signNotice;
+    }
+    /// @brief Answer the DISPLAYED reader's question with one of its entries.
+    ///        Ignored when nothing is asked or @p certId is not on offer.
+    Q_INVOKABLE void answerSignQuestion(const QString& certId);
+    /// @brief Drop the DISPLAYED reader's question and its sign. Leaves no
+    ///        result behind: the user knows what they just did.
+    Q_INVOKABLE void cancelSignQuestion();
     /// @brief Dismiss the DISPLAYED reader's sign result (the banner's close
     ///        button). Reader-scoped: another card's result is untouched.
     Q_INVOKABLE void dismissSignResult();
@@ -502,13 +535,25 @@ public Q_SLOTS:
     /// for widgets nobody opens. Public: also a direct test seam.
     void ensureFreeRead();
 
-    /// Sign a local file with the active card's signing certificate, writing the
-    /// artifact next to the input. Shares the exact
-    /// `SignJob` core + dialog seams as the Purpose plugin — never a second
-    /// signing path. @p fileUrl is the QML `FileDialog` selection (a `file://`
-    /// URL or a plain path). No-op while a sign is already in flight; the agent
-    /// raises its own PIN prompter. Gated on `Cap::Pki` by the QML that shows it.
+    /// The user asked to sign and is about to choose the file: the card on
+    /// display NOW is the one the next `signFile()` signs with, whatever is on
+    /// display by then. Takes back an earlier `signNotice` and asks for the file
+    /// dialog with `fileChoiceRequested`.
+    void beginFileChoice();
+
+    /// Sign a local file with the card `beginFileChoice()` took (the active card
+    /// without one), writing the artifact next to the input. When that card has
+    /// left its reader meanwhile nothing is signed and `signNotice` says so;
+    /// another card never stands in for it. A card with several signing
+    /// certificates asks which one through `signQuestion`. Shares the exact
+    /// `SignJob` core with the Purpose plugin — never a second signing path.
+    /// @p fileUrl is the QML `FileDialog` selection (a `file://` URL or a plain
+    /// path). No-op while a sign is already in flight; the agent raises its own
+    /// PIN prompter. Gated on `Cap::Pki` by the QML that shows it.
     void signFile(const QString& fileUrl);
+
+    /// Take the `signNotice` away.
+    void dismissSignNotice();
 
     /// Start the installed agent through the agent client library, the same
     /// start every client of the agent uses. Returns at once: the start runs
@@ -559,6 +604,11 @@ Q_SIGNALS:
     void signingBusyChanged();
     void signPhaseChanged();
     void signResultChanged();
+    void signQuestionChanged();
+    void readersAwaitingAnswerChanged();
+    void signNoticeChanged();
+    /// Show the dialog that chooses the file to sign.
+    void fileChoiceRequested();
     void operationPhaseChanged();
     void boundReaderNameChanged();
     void boundReaderPresentChanged();
@@ -577,7 +627,9 @@ private:
         QPointer<LibreKDE::SignJob> job;                  ///< live sign, else null
         QPointer<LibreSCRS::AgentClient::AgentCard> card; ///< the card it runs on
         int phase = 0;                                    ///< OperationPhase::Created
-        QString certLabel;                                ///< implicit multi-cert pick
+        bool certificateSettled = false;                  ///< no question can come any more
+        QVariantList question;                            ///< open certificate question, else empty
+        QString certLabel;                                ///< the certificate the user chose, if asked
         SignOutcome outcome = SignOutcome::None;          ///< last terminal, until dismissed
         QString outputPath;                               ///< artifact written (Succeeded)
         QString level;                                    ///< AdES level the agent reported
@@ -597,7 +649,13 @@ private:
     void updateBoundReaderPresent();
     /// Resolve the reader whose card the widget should reflect, honouring the
     /// bound-reader pin and (in Auto) the transient master-detail selection.
+    /// Auto stays with a reader that is asking, or may yet ask, which
+    /// certificate signs, unless the user is turning to another right now.
     LibreSCRS::AgentClient::AgentReader* pickActiveReader();
+    /// The reader named @p name when its card's sign still needs, or may need,
+    /// the user's answer; else null.
+    [[nodiscard]] LibreSCRS::AgentClient::AgentReader* readerHeldByQuestion(const QString& name) const;
+    void setSignNotice(const QString& notice);
     void bindCard(LibreSCRS::AgentClient::AgentCard* card);
     void classifyActiveCard();
     /// The identity read reached its terminal. The operation carries the whole
@@ -683,6 +741,16 @@ private:
     bool m_publishedSigningBusy = false;
     int m_publishedSignPhase = 0;
     QVariantMap m_publishedSignResult;
+    QVariantList m_publishedSignQuestion;
+    QStringList m_publishedReadersAwaitingAnswer;
+    /// The card `beginFileChoice()` took, and its reader; unset between choices.
+    struct SignTarget
+    {
+        QString reader;
+        QPointer<LibreSCRS::AgentClient::AgentCard> card;
+    };
+    std::optional<SignTarget> m_signTarget;
+    QString m_signNotice;
     int m_operationPhase = 0; // OperationPhase::Created (the identity READ's phase)
     bool m_identityRead = false;
     /// Cached "Manage credentials…" gate (see updatePinManagementAvailable()).
@@ -719,6 +787,7 @@ private:
     QString m_boundReaderName;                    // persisted per-widget binding ("" = Auto)
     bool m_boundReaderPresent = false;            // bound reader currently on the bus (in the roster)
     QString m_selectedReaderName;                 // Auto-mode transient master-detail pick
+    bool m_userIsSelecting = false;               // inside selectReader()
     QStringList m_availableReaderNames;           // config chooser source (all readers)
     QStringList m_readersWithCards;               // master list (readers holding a resolved card)
     QHash<QString, QString> m_readerDisplayNames; // raw reader name -> label (from the agent)

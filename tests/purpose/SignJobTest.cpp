@@ -4,7 +4,7 @@
 // Drives the agent-side SignJob end-to-end against the FakeAgent on a private
 // dbus-run-session bus (headless, offscreen). Covers: happy path writes the
 // right output name; non-Ok surfaces ErrorText; the one/multi/zero signing-cert
-// selection paths with an injected chooser; an existing output is never replaced.
+// selection paths with a scripted answer; an existing output is never replaced.
 //
 // Uses the shared D-Bus harness (its FakeAgent peer + its QCoreApplication
 // TestMain), not a harness of its own.
@@ -30,8 +30,10 @@
 #include <QFile>
 #include <QList>
 #include <QSignalSpy>
+#include <QStringList>
 #include <QTemporaryDir>
 
+#include <memory>
 #include <optional>
 
 using namespace LibreKDE;
@@ -51,17 +53,27 @@ namespace Client = LibreSCRS::AgentClient;
 
 namespace {
 
-CertChooser pickFirst()
+// The way a host answers the certificate question: record what was offered and,
+// when the test names one, choose it from inside the signal.
+struct Asked
 {
-    return [](const QList<Client::CertificateInfo>& cands) -> std::optional<QString> {
-        return cands.isEmpty() ? std::nullopt : std::optional<QString>(cands.first().id);
-    };
-}
-
-CertChooser cancelChooser()
-{
-    return [](const QList<Client::CertificateInfo>&) -> std::optional<QString> { return std::nullopt; };
-}
+    explicit Asked(SignJob& job, std::optional<QString> answer = std::nullopt)
+    {
+        QObject::connect(&job, &SignJob::certificateChoiceRequested, &job,
+                         [this, &job, answer](const QList<Client::CertificateInfo>& candidates) {
+                             ++times;
+                             offered.clear();
+                             for (const Client::CertificateInfo& c : candidates) {
+                                 offered << c.id;
+                             }
+                             if (answer) {
+                                 job.chooseCertificate(*answer);
+                             }
+                         });
+    }
+    int times = 0;
+    QStringList offered;
+};
 
 } // namespace
 
@@ -84,7 +96,8 @@ TEST(SignJob, HappyPathWritesEnvelopedOutput)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
+    Asked asked(job);
     QSignalSpy ok(&job, &SignJob::succeeded);
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
@@ -92,6 +105,7 @@ TEST(SignJob, HappyPathWritesEnvelopedOutput)
     ASSERT_TRUE(waitFor([&] { return ok.count() + bad.count() > 0; }));
     EXPECT_EQ(bad.count(), 0);
     ASSERT_EQ(ok.count(), 1);
+    EXPECT_EQ(asked.times, 0) << "a lone signing certificate is nothing to ask about";
 
     const QString out = dir.filePath(QStringLiteral("report-signed.pdf"));
     EXPECT_EQ(job.outputPath(), out);
@@ -127,7 +141,7 @@ TEST(SignJob, ExposesTheAgentsResolvedSignMetaAfterSuccess)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     job.start();
     ASSERT_TRUE(waitFor([&] { return ok.count() > 0; }));
@@ -153,7 +167,7 @@ TEST(SignJob, DoesNotOverrideTheAgentsConfiguredLevel)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     job.start();
     ASSERT_TRUE(waitFor([&] { return ok.count() > 0; }));
@@ -186,7 +200,7 @@ TEST(SignJob, RelaysPhaseChangedFromActiveOperation)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy phaseSpy(&job, &SignJob::phaseChanged);
     job.start();
 
@@ -222,7 +236,7 @@ TEST(SignJob, CadesDetachedWritesP7sSidecar)
     f.write("\x01\x02\x03", 3);
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/octet-stream"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/octet-stream"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     job.start();
     ASSERT_TRUE(waitFor([&] { return ok.count() > 0; }));
@@ -251,7 +265,7 @@ TEST(SignJob, SignFailureSurfacesErrorText)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
@@ -284,7 +298,7 @@ TEST(SignJob, SurfacesAgentMessageForGenericEngineError)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
     ASSERT_TRUE(waitFor([&] { return bad.count() > 0; }));
@@ -312,7 +326,7 @@ TEST(SignJob, SurfacesConfigStringForEngineUnavailable)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
     ASSERT_TRUE(waitFor([&] { return bad.count() > 0; }));
@@ -345,7 +359,7 @@ TEST(SignJob, SurfacesLocalizedStringForInvalidDocument)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
     ASSERT_TRUE(waitFor([&] { return bad.count() > 0; }));
@@ -357,9 +371,9 @@ TEST(SignJob, SurfacesLocalizedStringForInvalidDocument)
     EXPECT_NE(msg, QStringLiteral("agent fallback"));
 }
 
-// --- multiple signing certs: the chooser decides ---------------------------
+// --- multiple signing certs: the user decides ------------------------------
 
-TEST(SignJob, MultipleCertsUsesChooser)
+TEST(SignJob, SeveralCertificatesAreAskedAboutAndTheAnswerSigns)
 {
     FakeAgent::Config cfg;
     cfg.capabilities = Client::Cap::Pki;
@@ -377,26 +391,37 @@ TEST(SignJob, MultipleCertsUsesChooser)
     f.write("%PDF-1.4\n");
     f.close();
 
-    QString sawCount;
-    CertChooser chooser = [&](const QList<Client::CertificateInfo>& cands) -> std::optional<QString> {
-        sawCount = QString::number(cands.size());
-        return QStringLiteral("cert-B");
-    };
-
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), chooser);
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
+    Asked asked(job);
     QSignalSpy ok(&job, &SignJob::succeeded);
+    QSignalSpy bad(&job, &SignJob::failed);
     job.start();
+    ASSERT_TRUE(waitFor([&] { return asked.times > 0; }));
+    EXPECT_EQ(asked.offered, (QStringList{QStringLiteral("cert-A"), QStringLiteral("cert-B")}));
+
+    // The job waits: nothing is signed, and nothing ends, before the answer.
+    waitFor([] { return false; }, 200);
+    EXPECT_EQ(h.signCallCount(), 0);
+    EXPECT_EQ(ok.count() + bad.count(), 0);
+
+    // An id that was not offered is no answer; the question stays open.
+    job.chooseCertificate(QStringLiteral("cert-X"));
+    waitFor([] { return false; }, 100);
+    EXPECT_EQ(h.signCallCount(), 0);
+    EXPECT_EQ(bad.count(), 0);
+
+    job.chooseCertificate(QStringLiteral("cert-B"));
+    job.chooseCertificate(QStringLiteral("cert-A")); // too late: already answered
     ASSERT_TRUE(waitFor([&] { return ok.count() > 0; }));
-    EXPECT_EQ(sawCount, QStringLiteral("2"));
+    EXPECT_EQ(asked.times, 1);
+    EXPECT_EQ(h.signCallCount(), 1);
     EXPECT_TRUE(QFile::exists(dir.filePath(QStringLiteral("doc-signed.pdf"))));
-    // The chooser's pick is the id that actually went on the wire — without
-    // this the test would pass even if the job silently signed with cert-A.
+    // The answer is the id that actually went on the wire.
     EXPECT_EQ(h.lastSignCertId(), QStringLiteral("cert-B"));
 }
 
-// --- chooser cancellation aborts cleanly ------------------------------------
-
-TEST(SignJob, ChooserCancelAborts)
+// A host may answer from inside the signal.
+TEST(SignJob, AnAnswerFromInsideTheQuestionSigns)
 {
     FakeAgent::Config cfg;
     cfg.capabilities = Client::Cap::Pki;
@@ -414,14 +439,76 @@ TEST(SignJob, ChooserCancelAborts)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), cancelChooser());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
+    Asked asked(job, QStringLiteral("cert-B"));
+    QSignalSpy ok(&job, &SignJob::succeeded);
+    job.start();
+    ASSERT_TRUE(waitFor([&] { return ok.count() > 0; }));
+    EXPECT_EQ(h.lastSignCertId(), QStringLiteral("cert-B"));
+}
+
+TEST(SignJob, DecliningTheQuestionAborts)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-A"), true, QStringLiteral("Ana — sign")},
+                      {QStringLiteral("cert-B"), true, QStringLiteral("Ana — auth")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    Client::AgentClient client;
+    Client::AgentCard* card = client.card(h.cardPath());
+    ASSERT_NE(card, nullptr);
+
+    QTemporaryDir dir;
+    const QString input = dir.filePath(QStringLiteral("doc.pdf"));
+    QFile f(input);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("%PDF-1.4\n");
+    f.close();
+
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
+    Asked asked(job);
+    QSignalSpy ok(&job, &SignJob::succeeded);
+    QSignalSpy bad(&job, &SignJob::failed);
+    job.start();
+    ASSERT_TRUE(waitFor([&] { return asked.times > 0; }));
+    job.declineCertificateChoice();
+    EXPECT_EQ(bad.count(), 1); // user-cancelled is surfaced as a failure message
+    job.chooseCertificate(QStringLiteral("cert-A"));
+    job.declineCertificateChoice();
+    waitFor([] { return false; }, 200);
+    EXPECT_EQ(ok.count(), 0);
+    EXPECT_EQ(bad.count(), 1);
+    EXPECT_EQ(h.signCallCount(), 0);
+    EXPECT_FALSE(QFile::exists(dir.filePath(QStringLiteral("doc-signed.pdf"))));
+}
+
+// Nobody to ask is not a licence to pick: the job ends instead of signing with
+// some certificate, and instead of waiting for an answer that cannot come.
+TEST(SignJob, WithNobodyToAskNoCertificateIsPicked)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-A"), true, QStringLiteral("Ana — sign")},
+                      {QStringLiteral("cert-B"), true, QStringLiteral("Ana — auth")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    Client::AgentClient client;
+    Client::AgentCard* card = client.card(h.cardPath());
+    ASSERT_NE(card, nullptr);
+
+    QTemporaryDir dir;
+    const QString input = dir.filePath(QStringLiteral("doc.pdf"));
+    QFile f(input);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("%PDF-1.4\n");
+    f.close();
+
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
     ASSERT_TRUE(waitFor([&] { return ok.count() + bad.count() > 0; }));
-    EXPECT_EQ(ok.count(), 0);
-    EXPECT_EQ(bad.count(), 1); // user-cancelled is surfaced as a failure message
-    EXPECT_FALSE(QFile::exists(dir.filePath(QStringLiteral("doc-signed.pdf"))));
+    EXPECT_EQ(bad.count(), 1);
+    EXPECT_EQ(h.signCallCount(), 0);
 }
 
 // --- zero signing-capable certs → CapabilityMissing -------------------------
@@ -444,7 +531,7 @@ TEST(SignJob, NoSigningCertSurfacesCapabilityMissing)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
@@ -455,14 +542,11 @@ TEST(SignJob, NoSigningCertSurfacesCapabilityMissing)
     EXPECT_TRUE(bad.at(0).at(0).toString().contains(QStringLiteral("sign"), Qt::CaseInsensitive));
 }
 
-// --- card pulled while the chooser is pending: fail cleanly, write nothing ---
-//
-// makeCertChooser() spins a modal nested event loop in production. We model that
-// with an injected chooser that, while "open", pulls the card (the agent
-// announces the removal) and spins the loop so the client deletes the AgentCard
-// — then returns a chosen cert. The queued beginSign() must observe the now-null
-// QPointer and fail cleanly instead of dereferencing the freed card.
-TEST(SignJob, CardRemovedDuringChooserFailsCleanly)
+// --- card pulled around the question: fail cleanly, write nothing ----------
+
+// The card goes while the question is open. No operation is running to be ended
+// by it, so the job itself has to notice, or the question would stand forever.
+TEST(SignJob, CardRemovedWhileTheQuestionIsOpenFailsCleanly)
 {
     FakeAgent::Config cfg;
     cfg.capabilities = Client::Cap::Pki;
@@ -480,45 +564,60 @@ TEST(SignJob, CardRemovedDuringChooserFailsCleanly)
     f.write("%PDF-1.4\n");
     f.close();
 
-    // The chooser stands in for a modal dialog: pull the card and pump the loop
-    // until the client has dropped the AgentCard, then "choose" a cert.
-    //
-    // "Dropped" is the reader still being there with no card in it, NOT the
-    // absence of anything to look at: a predicate that only asked "does any
-    // reader hold a card" would answer yes-it-is-gone for an empty roster too,
-    // which is the state an agent that never appeared also produces.
-    bool cardWasDropped = false;
-    CertChooser pullThenChoose = [&](const QList<Client::CertificateInfo>& cands) -> std::optional<QString> {
-        h.setCardPresent(false);
-        cardWasDropped = waitFor([&] {
-            const QList<Client::AgentReader*> readers = client.readers();
-            if (readers.isEmpty()) {
-                return false; // no roster at all is not a removal
-            }
-            for (Client::AgentReader* r : readers) {
-                if (r->hasCard()) {
-                    return false;
-                }
-            }
-            return true;
-        });
-        return cands.isEmpty() ? std::nullopt : std::optional<QString>(cands.first().id);
-    };
-
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pullThenChoose);
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
+    Asked asked(job);
     QSignalSpy ok(&job, &SignJob::succeeded);
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
+    ASSERT_TRUE(waitFor([&] { return asked.times > 0; }));
+    ASSERT_EQ(bad.count(), 0);
 
-    ASSERT_TRUE(waitFor([&] { return ok.count() + bad.count() > 0; }));
-    // Without this the job could fail for a reason that has nothing to do with
-    // the removal, and the case would stop covering the window it names.
-    EXPECT_TRUE(cardWasDropped) << "the chooser returned without a seated reader having lost its card — the removal "
-                                   "window was never entered";
-    EXPECT_EQ(ok.count(), 0);
-    ASSERT_EQ(bad.count(), 1); // clean failure, no crash
+    h.setCardPresent(false);
+    ASSERT_TRUE(waitFor([&] { return bad.count() > 0; })) << "a removed card must end the open question";
     EXPECT_FALSE(bad.at(0).at(0).toString().isEmpty());
-    EXPECT_FALSE(QFile::exists(dir.filePath(QStringLiteral("doc-signed.pdf")))); // nothing written
+
+    // The answer that was on its way when the card went changes nothing.
+    job.chooseCertificate(QStringLiteral("cert-A"));
+    waitFor([] { return false; }, 200);
+    EXPECT_EQ(ok.count(), 0);
+    EXPECT_EQ(bad.count(), 1);
+    EXPECT_FALSE(QFile::exists(dir.filePath(QStringLiteral("doc-signed.pdf"))));
+}
+
+// The card goes between the answer and the sign call. The queued beginSign()
+// must observe the now-null QPointer and fail instead of dereferencing it.
+TEST(SignJob, CardRemovedRightAfterTheAnswerFailsCleanly)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-A"), true, QStringLiteral("Ana — sign")},
+                      {QStringLiteral("cert-B"), true, QStringLiteral("Ana — auth")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto client = std::make_unique<Client::AgentClient>();
+    Client::AgentCard* card = client->card(h.cardPath());
+    ASSERT_NE(card, nullptr);
+
+    QTemporaryDir dir;
+    const QString input = dir.filePath(QStringLiteral("doc.pdf"));
+    QFile f(input);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("%PDF-1.4\n");
+    f.close();
+
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
+    Asked asked(job);
+    QSignalSpy ok(&job, &SignJob::succeeded);
+    QSignalSpy bad(&job, &SignJob::failed);
+    job.start();
+    ASSERT_TRUE(waitFor([&] { return asked.times > 0; }));
+
+    job.chooseCertificate(QStringLiteral("cert-A"));
+    client.reset(); // destroys the card, as its removal does, in the turn before beginSign()
+    ASSERT_TRUE(waitFor([&] { return ok.count() + bad.count() > 0; }));
+    EXPECT_EQ(ok.count(), 0);
+    EXPECT_EQ(bad.count(), 1);
+    EXPECT_EQ(h.signCallCount(), 0);
+    EXPECT_FALSE(QFile::exists(dir.filePath(QStringLiteral("doc-signed.pdf"))));
 }
 
 // the cert-enumeration op finishes BEFORE SignJob's cert read returns the
@@ -548,7 +647,7 @@ TEST(SignJob, FinishedBeforeSubscribeRaceStillReachesJobNoHang)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
@@ -585,7 +684,7 @@ TEST(SignJob, CardRemovedMidOperationFailsCleanlyNoHang)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
@@ -628,7 +727,7 @@ TEST(SignJob, AnExistingOutputIsNeverReplaced)
     pre.write("OLD");
     pre.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();
@@ -660,7 +759,7 @@ TEST(SignJob, XadesDetachedWritesXsigSidecar)
     f.write("<invoice/>");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/xml"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/xml"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     job.start();
     ASSERT_TRUE(waitFor([&] { return ok.count() > 0; }));
@@ -690,7 +789,7 @@ TEST(SignJob, AnEmptySignatureIsAFailureAndLeavesNoFile)
     f.write("%PDF-1.4\n");
     f.close();
 
-    SignJob job(card, input, QStringLiteral("application/pdf"), QString(), pickFirst());
+    SignJob job(card, input, QStringLiteral("application/pdf"), QString());
     QSignalSpy ok(&job, &SignJob::succeeded);
     QSignalSpy bad(&job, &SignJob::failed);
     job.start();

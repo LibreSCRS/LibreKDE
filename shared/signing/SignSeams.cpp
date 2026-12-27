@@ -3,110 +3,115 @@
 
 #include "SignSeams.h"
 
+#include "CertificateText.h" // LibreKDE::certificateRowText
+#include "SignJob.h"
+
 #include <LibreSCRS/AgentClient/Types.h> // LibreSCRS::AgentClient::CertificateInfo
 
 #include <KLocalizedString>
 
-#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QList>
-#include <QLocale>
+#include <QListWidget>
+#include <QPushButton>
 #include <QString>
 #include <QStringList>
+#include <QStyle>
 #include <QVBoxLayout>
+
+#include <utility>
 
 namespace LibreKDE::Signing {
 
 namespace {
 
-/// @brief Modal single-selection dialog whose answer is the chosen INDEX.
-///
-/// Built by hand rather than via QInputDialog::getItem() because that helper
-/// answers with the selected TEXT, and BOTH choosers in this file can
-/// legitimately render the same text twice: two identical readers ("SCM
-/// SCR3310" in both slots) holding cards whose type has not been read yet, or
-/// two signing certificates issued together, carrying the same subject CN and
-/// the same expiry. Mapping text back through indexOf() then always resolves
-/// to the FIRST of them, so the user signs with the card — or the KEY — they
-/// did not point at, silently, since the label they clicked is exactly the
-/// label they get. An index is positional, so duplicate labels cannot alias.
-///
-/// Returns the index into @p labels, or nullopt when the user cancels.
-[[nodiscard]] std::optional<int> chooseByIndex(const QString& windowTitle, const QString& promptText,
-                                               const QStringList& labels)
+/// @brief Modal single-choice dialog over @p labels; the answer is the chosen
+///        ROW (see the file comment of SignSeams.h for why not the text).
+class ChoiceDialog : public QDialog
 {
-    QDialog dialog(nullptr);
-    dialog.setWindowTitle(windowTitle);
-    auto* layout = new QVBoxLayout(&dialog);
-    auto* prompt = new QLabel(promptText, &dialog);
-    // The prompt is a translated literal, not card data — the agent-supplied
-    // reader names, card types and certificate subjects go into the combo,
-    // whose items are drawn through QStyle and never interpret rich text.
-    // Pinned plain anyway so the label cannot start rendering markup if the
-    // prompt ever becomes data.
-    prompt->setTextFormat(Qt::PlainText);
-    auto* combo = new QComboBox(&dialog);
-    combo->addItems(labels);
-    combo->setCurrentIndex(0);
-    // QInputDialog paired its label with the input widget, which is what gives
-    // the list a name in the accessibility tree; a hand-built dialog has to say
-    // so itself or the combo reaches a screen reader unnamed.
-    prompt->setBuddy(combo);
-    combo->setAccessibleName(promptText);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(prompt);
-    layout->addWidget(combo);
-    layout->addWidget(buttons);
+public:
+    ChoiceDialog(const QString& windowTitle, const QString& promptText, const QStringList& labels)
+    {
+        setWindowTitle(windowTitle);
+        setModal(true);
+        auto* layout = new QVBoxLayout(this);
+        auto* prompt = new QLabel(promptText, this);
+        // The prompt is a translated literal, not card data: the agent-supplied
+        // names go into the list, whose items never interpret rich text. Pinned
+        // plain anyway so the label cannot start rendering markup if the prompt
+        // ever becomes data.
+        prompt->setTextFormat(Qt::PlainText);
+        m_list = new QListWidget(this);
+        m_list->addItems(labels);
+        m_list->setSelectionMode(QAbstractItemView::SingleSelection);
+        // Wide enough to show a row whole, so what tells two rows apart is not
+        // scrolled out of sight.
+        m_list->setMinimumWidth(m_list->sizeHintForColumn(0) + 2 * m_list->frameWidth() +
+                                m_list->style()->pixelMetric(QStyle::PM_ScrollBarExtent));
+        // A hand-built dialog has to name its list itself, or it reaches a
+        // screen reader unnamed.
+        prompt->setBuddy(m_list);
+        m_list->setAccessibleName(promptText);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+        QPushButton* ok = buttons->button(QDialogButtonBox::Ok);
+        ok->setEnabled(false);
+        connect(m_list, &QListWidget::itemSelectionChanged, ok,
+                [this, ok]() { ok->setEnabled(chosenRow().has_value()); });
+        connect(m_list, &QListWidget::itemDoubleClicked, this, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        layout->addWidget(prompt);
+        layout->addWidget(m_list);
+        layout->addWidget(buttons);
+    }
 
-    if (dialog.exec() != QDialog::Accepted) {
-        return std::nullopt;
+    void disableRow(qsizetype row)
+    {
+        m_list->item(static_cast<int>(row))->setFlags(Qt::NoItemFlags);
     }
-    const int idx = combo->currentIndex();
-    if (idx < 0 || idx >= labels.size()) {
-        return std::nullopt;
+
+    /// The SELECTED row, not the current one: a list makes its first row current
+    /// just by taking the keyboard focus, which is not a choice.
+    [[nodiscard]] std::optional<qsizetype> chosenRow() const
+    {
+        const QModelIndexList selected = m_list->selectionModel()->selectedRows();
+        return selected.isEmpty() ? std::nullopt : std::optional<qsizetype>(selected.first().row());
     }
-    return idx;
-}
+
+private:
+    QListWidget* m_list = nullptr;
+};
 
 } // namespace
 
-LibreKDE::CertChooser widgetCertChooser()
+void askForCertificateInDialog(LibreKDE::SignJob& job)
 {
     using LibreSCRS::AgentClient::CertificateInfo;
-    return [](const QList<CertificateInfo>& cands) -> std::optional<QString> {
+    QObject::connect(&job, &SignJob::certificateChoiceRequested, &job, [&job](const QList<CertificateInfo>& cands) {
         QStringList labels;
         labels.reserve(cands.size());
         for (const CertificateInfo& c : cands) {
-            QString label = c.subject.isEmpty() ? c.id : c.subject;
-            if (c.notAfter.isValid()) {
-                // The expiry arrives as a QDateTime, so this chooser picks how to
-                // render it. It is a dialog label and nothing parses it back, so
-                // the user's own locale short form is the right choice.
-                //
-                // toLocalTime() is NOT optional: the agent's validity dates are
-                // parsed from zoned ISO-8601, which yields a UTC-spec QDateTime,
-                // and the short format prints that wall clock with no zone
-                // marker. Rendering it unconverted shows a cert expiring at
-                // 23:00Z as 23:00 on the previous day to anyone east of UTC. On
-                // an unzoned value — a LocalTime spec — the conversion is a
-                // no-op, so it cannot shift a date that was never zoned.
-                label +=
-                    QStringLiteral(" — %1").arg(QLocale().toString(c.notAfter.toLocalTime(), QLocale::ShortFormat));
+            labels << certificateRowText(c);
+        }
+        auto* dialog = new ChoiceDialog(
+            i18nc("@title:window", "Choose a Signing Certificate"),
+            i18nc("@label:listbox", "This card has several signing certificates. Choose one:"), labels);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        QObject::connect(dialog, &QDialog::accepted, &job, [&job, dialog, cands]() {
+            if (const std::optional<qsizetype> row = dialog->chosenRow()) {
+                job.chooseCertificate(cands.at(*row).id);
+            } else {
+                job.declineCertificateChoice();
             }
-            labels << label;
-        }
-        const std::optional<int> idx =
-            chooseByIndex(i18nc("@title:window", "Choose a Signing Certificate"),
-                          i18nc("@label:listbox", "This card has several signing certificates. Choose one:"), labels);
-        if (!idx || *idx >= cands.size()) {
-            return std::nullopt;
-        }
-        return cands.at(*idx).id;
-    };
+        });
+        QObject::connect(dialog, &QDialog::rejected, &job, &SignJob::declineCertificateChoice);
+        QObject::connect(&job, &SignJob::failed, dialog, &QObject::deleteLater);
+        QObject::connect(&job, &QObject::destroyed, dialog, &QObject::deleteLater);
+        dialog->show();
+        dialog->activateWindow();
+    });
 }
 
 LibreKDE::CardChooser widgetCardChooser()
@@ -114,6 +119,7 @@ LibreKDE::CardChooser widgetCardChooser()
     return [](const QList<LibreKDE::CardChoice>& cands) -> std::optional<QString> {
         QStringList labels;
         labels.reserve(cands.size());
+        QList<qsizetype> recognising;
         for (const LibreKDE::CardChoice& c : cands) {
             // The reader name is what a person can act on; the card id is an
             // opaque token and only worth showing when there is nothing better.
@@ -123,16 +129,25 @@ LibreKDE::CardChooser widgetCardChooser()
             if (!c.cardType.isEmpty()) {
                 label += QStringLiteral(" — %1").arg(c.cardType);
             }
+            if (c.recognising) {
+                label = i18nc("@item:inlistbox %1 is the card reader; its card cannot be chosen yet",
+                              "%1 — still being recognised", label);
+                recognising << labels.size();
+            }
             labels << label;
         }
 
-        const std::optional<int> idx =
-            chooseByIndex(i18nc("@title:window", "Choose a Card to Sign With"),
-                          i18nc("@label:listbox", "More than one card can sign. Choose one:"), labels);
-        if (!idx || *idx >= cands.size()) {
+        ChoiceDialog dialog(i18nc("@title:window", "Choose a Card to Sign With"),
+                            i18nc("@label:listbox", "There is more than one card. Choose the one to sign with:"),
+                            labels);
+        for (const qsizetype row : std::as_const(recognising)) {
+            dialog.disableRow(row);
+        }
+        if (dialog.exec() != QDialog::Accepted) {
             return std::nullopt;
         }
-        return cands.at(*idx).cardId;
+        const std::optional<qsizetype> row = dialog.chosenRow();
+        return row ? std::optional<QString>(cands.at(*row).cardId) : std::nullopt;
     };
 }
 

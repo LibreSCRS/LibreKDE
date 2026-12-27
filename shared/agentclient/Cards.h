@@ -3,10 +3,12 @@
 #pragma once
 #include <LibreSCRS/AgentClient/AgentCard.h>
 #include <LibreSCRS/AgentClient/AgentClient.h>
+#include <LibreSCRS/AgentClient/AgentReader.h>
 
 #include <QList>
 
 #include <cstdint>
+#include <optional>
 
 /// @file
 /// @brief Host-side card capability predicates over the agent client's
@@ -31,14 +33,35 @@ namespace LibreKDE::Cards {
 /// caller may ask this question in bit terms.
 [[nodiscard]] bool hasCapability(const LibreSCRS::AgentClient::AgentCard& card, std::uint32_t cap);
 
-/// @brief Every present card advertising @p cap, in the client's id-sorted
-///        reader order. Empty when none does.
-///
-/// The whole list rather than the first match, because "is this ambiguous?" is
-/// a question its callers have to answer before they can answer "which one?" —
-/// and the order is the client's deterministic one, not an arbitrary one, so
-/// two surfaces asking of the same registry see the same list.
-[[nodiscard]] QList<LibreSCRS::AgentClient::AgentCard*> cardsWithCapability(LibreSCRS::AgentClient::AgentClient& client,
-                                                                            std::uint32_t cap);
+/// @brief The cards on the desk, as far as picking one of them for the user goes.
+struct CardsPresent
+{
+    /// The cards that would do, in the client's deterministic id-sorted reader
+    /// order, so two surfaces asking of the same registry see the same list.
+    QList<LibreSCRS::AgentClient::AgentCard*> ready;
+    /// Readers with a card the agent is still recognising. Any of them may turn
+    /// out to do as well, so they count: taking the one that is ready would be
+    /// a pick made by reading speed.
+    QList<LibreSCRS::AgentClient::AgentReader*> recognising;
+
+    /// The user has to say which: something can be picked, and it is not all
+    /// there is. An answer for this moment that waits for nothing, so a card
+    /// that is never recognised costs a question, not a stall.
+    [[nodiscard]] bool isChoice() const
+    {
+        return !ready.isEmpty() && ready.size() + recognising.size() > 1;
+    }
+    /// The one card that needs no question, else null.
+    [[nodiscard]] LibreSCRS::AgentClient::AgentCard* only() const
+    {
+        return ready.size() == 1 && recognising.isEmpty() ? ready.first() : nullptr;
+    }
+};
+
+/// @brief What is on the desk for a caller that needs @p cap, or that any card
+///        will do for. The one rule for every surface that may pick a card by
+///        itself.
+[[nodiscard]] CardsPresent cardsPresent(LibreSCRS::AgentClient::AgentClient& client,
+                                        std::optional<std::uint32_t> cap = std::nullopt);
 
 } // namespace LibreKDE::Cards

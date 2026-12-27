@@ -2,19 +2,20 @@
 // SPDX-FileCopyrightText: 2026 hirashix0
 #pragma once
 
-#include "CertSelector.h"
 #include "MimeFormatMap.h"
 
 #include <LibreSCRS/AgentClient/OperationPhase.h> // OperationPhase (phaseChanged relay type)
+#include <LibreSCRS/AgentClient/Types.h>          // CertificateInfo (the certificate question)
 
+#include <QList>
 #include <QObject>
 #include <QString>
 #include <QVariantMap>
 #include <memory>
 
 /// @file
-/// @brief The agent-driven signing core behind the Purpose plugin. Purpose-SDK
-///        free so it is unit-testable against the FakeAgent.
+/// @brief The agent-driven signing core behind the Purpose plugin and the
+///        plasmoid. Purpose-SDK free so it is unit-testable against the FakeAgent.
 
 namespace LibreSCRS::AgentClient {
 class AgentCard;
@@ -26,8 +27,9 @@ namespace LibreKDE {
 ///
 /// Lifecycle (all over the shared agent client library, never raw D-Bus):
 /// enumerate the card's signing certs (`AgentCard::readCertificates`) → filter
-/// `signingCapable` → auto-pick a lone cert or defer to the injected
-/// `CertChooser` (none → `CapabilityMissing`) → open the input read-only →
+/// `signingCapable` → sign with a lone cert, or ask with
+/// `certificateChoiceRequested` and wait for the answer (none →
+/// `CapabilityMissing`) → open the input read-only →
 /// `AgentCard::sign(certId, fd, options)` (the format/packaging come from
 /// `MimeFormatMap::resolve` on the input MIME, or a caller override) → on a
 /// terminal `Ok` write `takeSignedArtifact()` beside the input under the name
@@ -53,7 +55,7 @@ public:
     ///        vocabulary admits are honoured; anything else fails the job
     ///        before any signing starts.
     SignJob(LibreSCRS::AgentClient::AgentCard* card, QString inputPath, QString mimeType, QString formatOverride,
-            CertChooser chooser, QObject* parent = nullptr);
+            QObject* parent = nullptr);
     ~SignJob() override;
 
     SignJob(const SignJob&) = delete;
@@ -74,7 +76,27 @@ public:
     /// the only honest answer to what was actually produced.
     [[nodiscard]] QVariantMap signMeta() const;
 
+    /// @brief Answer `certificateChoiceRequested` with one of its candidates, by
+    ///        `CertificateInfo::id`. Ignored when no question is open or the id
+    ///        is not among the candidates: a late or foreign answer signs with
+    ///        nothing, and an open question stays open.
+    void chooseCertificate(const QString& certId);
+
+    /// @brief Answer `certificateChoiceRequested` with "none of them": the job
+    ///        fails as cancelled. Ignored when no question is open.
+    void declineCertificateChoice();
+
 Q_SIGNALS:
+    /// @brief The card holds several signing certificates (@p candidates, two or
+    ///        more) and the user has to choose. Emitted once, and only for that;
+    ///        the job then waits, without a nested event loop, until
+    ///        `chooseCertificate()` or `declineCertificateChoice()`.
+    ///
+    /// The question is over as soon as the job ends, whoever ended it: a card
+    /// pulled while it is open fails the job. A host therefore takes the
+    /// question off the screen on `succeeded`/`failed`. With nobody connected
+    /// the job fails as cancelled: no certificate is ever picked for the user.
+    void certificateChoiceRequested(const QList<LibreSCRS::AgentClient::CertificateInfo>& candidates);
     void succeeded(const QString& outputPath);
     void failed(const QString& message);
     /// @brief Relays the ACTIVE agent operation's phase (the cert enumeration
@@ -89,9 +111,13 @@ private:
     // arguments: the Job already holds the operation, and reads the agent's own
     // specific message from it to forward to ErrorText.
     void onCertificatesFinished();
+    void askForCertificate(const QList<LibreSCRS::AgentClient::CertificateInfo>& candidates);
+    /// Start signing with @p certId on a fresh event-loop turn.
+    void queueSign(const QString& certId);
     void beginSign(const QString& certId);
     void onSignFinished();
     void fail(const QString& message);
+    void failCardRemoved();
 
     struct Private;
     std::unique_ptr<Private> d;

@@ -396,7 +396,7 @@ TEST(CredentialController, NoCardWhenUnboundAndNoCardAnywhere)
 {
     FakeAgent::Config cfg;
     cfg.capabilities = Client::Cap::PinManagement;
-    cfg.hasCard = false; // no reader holds a card -> no fallback target
+    cfg.hasCard = false; // no reader holds a card -> nothing to manage or choose
     Harness h(cfg, BusNames::UniqueAndWellKnown);
 
     auto client = std::make_shared<Client::AgentClient>();
@@ -406,10 +406,9 @@ TEST(CredentialController, NoCardWhenUnboundAndNoCardAnywhere)
     EXPECT_EQ(ctl.state(), int(Credentials::CredentialController::State::NoCard));
 }
 
-// A MISSING --reader falls back to firstReaderWithCard() — launched
-// with no reader argument, the window manages the obvious card instead of
-// dead-ending on NoCard.
-TEST(CredentialController, UnboundFallsBackToFirstReaderWithCard)
+// No reader named and exactly one card on the desk: that card, with nothing to
+// ask about.
+TEST(CredentialController, WithNoReaderNamedTheOnlyCardIsManaged)
 {
     using State = Credentials::CredentialController::State;
     FakeAgent::Config cfg;
@@ -422,14 +421,80 @@ TEST(CredentialController, UnboundFallsBackToFirstReaderWithCard)
     ASSERT_TRUE(client->isAvailable());
 
     Credentials::CredentialController ctl(client); // never bindReader()
-    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }))
-        << "with no --reader bound, the window must fall back to the first reader with a card";
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake"));
+    EXPECT_TRUE(ctl.readerChoices().isEmpty());
+}
+
+// No reader named and several cards: a PIN is changed on the card the user
+// means, so the window asks and touches neither card until told. The pick is
+// then the window's reader for good.
+TEST(CredentialController, WithNoReaderNamedSeveralCardsAreAChoice)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    cfg.credRecords = {userPinRecord()};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    h.emitReaderArrivesEmpty();
+    const QString reader2 = QStringLiteral("/org/librescrs/Agent/reader/1");
+    ASSERT_TRUE(waitFor([&]() { return client->reader(reader2) != nullptr; }));
+    const QString card2 = h.emitArrivedReaderCardAdded(Client::Cap::PinManagement | Client::Cap::Pki);
+    ASSERT_TRUE(waitFor([&]() { return client->card(card2) != nullptr; }));
+    h.emitArrivedReaderHasCard();
+    ASSERT_TRUE(waitFor([&]() { return client->reader(reader2)->cardId() == card2; }));
+
+    Credentials::CredentialController ctl(client); // never bindReader()
+    EXPECT_FALSE(waitFor([&]() { return h.operationCount() > 0; }, 300)) << "no card may be read before the choice";
+    ASSERT_EQ(ctl.state(), int(State::ChooseReader));
+    EXPECT_TRUE(ctl.readerLabel().isEmpty());
+    ASSERT_EQ(ctl.readerChoices().size(), 2);
+    EXPECT_EQ(ctl.readerChoices().at(0).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("Fake"));
+    EXPECT_EQ(ctl.readerChoices().at(1).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("Fake2"));
+
+    ctl.bindReader(ctl.readerChoices().at(1).toMap().value(QStringLiteral("id")).toString());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake2"));
+    EXPECT_TRUE(ctl.readerChoices().isEmpty());
+}
+
+// A card managed because it was the only one stays managed when another card
+// arrives: the window does not turn into a question under the user's hands.
+TEST(CredentialController, ASecondCardDoesNotTakeTheWindowFromTheFirst)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    cfg.credRecords = {userPinRecord()};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+
+    Credentials::CredentialController ctl(client);
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    StateRecorder recorder(ctl);
+    h.emitReaderArrivesEmpty();
+    const QString reader2 = QStringLiteral("/org/librescrs/Agent/reader/1");
+    ASSERT_TRUE(waitFor([&]() { return client->reader(reader2) != nullptr; }));
+    const QString card2 = h.emitArrivedReaderCardAdded(Client::Cap::PinManagement | Client::Cap::Pki);
+    ASSERT_TRUE(waitFor([&]() { return client->card(card2) != nullptr; }));
+    h.emitArrivedReaderHasCard();
+    ASSERT_TRUE(waitFor([&]() { return client->reader(reader2)->cardId() == card2; }));
+    waitFor([]() { return false; }, 100);
+    EXPECT_TRUE(recorder.states().isEmpty()) << recorder.trace();
     EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake"));
 }
 
-// A STALE --reader (a path that doesn't resolve) falls back to
-// firstReaderWithCard() too.
-TEST(CredentialController, StaleReaderPathFallsBackToFirstReaderWithCard)
+// The window was opened for a reader that is not there. Managing another card
+// instead would aim the user's PIN change at a card they did not mean, so the
+// window says so, reads nothing, and offers the readers that hold a card.
+TEST(CredentialController, AMissingNamedReaderIsReportedNotReplaced)
 {
     using State = Credentials::CredentialController::State;
     FakeAgent::Config cfg;
@@ -443,9 +508,163 @@ TEST(CredentialController, StaleReaderPathFallsBackToFirstReaderWithCard)
 
     Credentials::CredentialController ctl(client);
     ctl.bindReader(QStringLiteral("/org/librescrs/Agent/reader/99")); // nonexistent
-    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }))
-        << "a stale --reader path must fall back to the first reader with a card";
+    EXPECT_FALSE(waitFor([&]() { return h.operationCount() > 0; }, 300)) << "another reader's card was read";
+    ASSERT_EQ(ctl.state(), int(State::ReaderMissing));
+    EXPECT_TRUE(ctl.readerLabel().isEmpty());
+    ASSERT_EQ(ctl.readerChoices().size(), 1);
+    EXPECT_EQ(ctl.readerChoices().at(0).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("Fake"));
+
+    // A registry event does not decide for the user either.
+    h.emitReaderArrivesEmpty();
+    ASSERT_TRUE(waitFor([&]() { return client->readers().size() == 2; }));
+    EXPECT_EQ(ctl.state(), int(State::ReaderMissing));
+    EXPECT_EQ(ctl.readerChoices().size(), 1) << "an empty reader is nothing to choose";
+
+    // The user's pick becomes the binding.
+    ctl.bindReader(ctl.readerChoices().at(0).toMap().value(QStringLiteral("id")).toString());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
     EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake"));
+    h.setCardPresent(false);
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::NoCard); }));
+    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake")) << "the window keeps to the reader the user picked";
+}
+
+// A restarted agent numbers its readers anew. The id the window was opened with
+// may then belong to another reader, and that one is not the reader the user
+// meant.
+TEST(CredentialController, ARestartedAgentsReaderNumbersDoNotMoveTheWindow)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    cfg.credRecords = {userPinRecord()};
+    auto h = std::make_unique<Harness>(cfg, BusNames::UniqueAndWellKnown);
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    Credentials::CredentialController ctl(client);
+    ctl.bindReader(h->readerPath());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+
+    h.reset();
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::AgentUnavailable); }));
+    EXPECT_TRUE(ctl.readerChoices().isEmpty());
+
+    cfg.readerName = QStringLiteral("Other");
+    h = std::make_unique<Harness>(cfg, BusNames::UniqueAndWellKnown);
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() != int(State::AgentUnavailable); }));
+    waitFor([]() { return false; }, 200);
+    EXPECT_EQ(ctl.state(), int(State::ReaderMissing));
+    ASSERT_EQ(ctl.readerChoices().size(), 1);
+    EXPECT_EQ(ctl.readerChoices().at(0).toMap().value(QStringLiteral("label")).toString(), QStringLiteral("Other"));
+    EXPECT_EQ(h->operationCount(), 0);
+}
+
+// A number that named no reader before the agent restarted names none after it:
+// the reader that is given the number now is not the one that was meant.
+TEST(CredentialController, ANumberNeverResolvedIsNotAcceptedFromARestartedAgent)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.hasCard = false;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    cfg.credRecords = {userPinRecord()};
+    auto h = std::make_unique<Harness>(cfg, BusNames::UniqueAndWellKnown);
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    const QString number = QStringLiteral("/org/librescrs/Agent/reader/1");
+    Credentials::CredentialController ctl(client);
+    ctl.bindReader(number);
+    ASSERT_EQ(ctl.state(), int(State::ReaderMissing));
+
+    h.reset();
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::AgentUnavailable); }));
+    h = std::make_unique<Harness>(cfg, BusNames::UniqueAndWellKnown);
+    ASSERT_TRUE(waitFor([&]() { return client->readers().size() == 1; }));
+    h->emitReaderArrivesEmpty();
+    ASSERT_TRUE(waitFor([&]() { return client->reader(number) != nullptr; }));
+    const QString card = h->emitArrivedReaderCardAdded(Client::Cap::PinManagement | Client::Cap::Pki);
+    ASSERT_TRUE(waitFor([&]() { return client->card(card) != nullptr; }));
+    h->emitArrivedReaderHasCard();
+    ASSERT_TRUE(waitFor([&]() { return client->reader(number)->cardId() == card; }));
+
+    EXPECT_FALSE(waitFor([&]() { return h->operationCount() > 0; }, 300)) << "another reader's card was read";
+    EXPECT_EQ(ctl.state(), int(State::ReaderMissing));
+    ASSERT_EQ(ctl.readerChoices().size(), 1);
+
+    // The user's own pick is a number of the agent running now.
+    ctl.bindReader(ctl.readerChoices().at(0).toMap().value(QStringLiteral("id")).toString());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake2"));
+}
+
+// A second launch for the same reader while a PIN is being changed, and the
+// agent restarts under both: the window still knows which reader was meant.
+TEST(CredentialController, ARebindDuringAMutationRemembersTheReaderAcrossARestart)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    cfg.credRecords = {userPinRecord()};
+    auto h = std::make_unique<Harness>(cfg, BusNames::UniqueAndWellKnown);
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    Credentials::CredentialController ctl(client);
+    ctl.bindReader(h->readerPath());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+
+    h->mutateConfig([](FakeAgent::Config& c) { c.operationDelayMs = 5000; });
+    ctl.changePin(QStringLiteral("user:0x86"));
+    ASSERT_EQ(ctl.state(), int(State::Working));
+    ctl.bindReader(h->readerPath());
+    ASSERT_EQ(ctl.state(), int(State::Working)) << "the same reader keeps the running change";
+
+    h.reset();
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::AgentUnavailable); }));
+    cfg.readerName = QStringLiteral("Other");
+    h = std::make_unique<Harness>(cfg, BusNames::UniqueAndWellKnown);
+    ASSERT_TRUE(waitFor([&]() { return !client->readers().isEmpty(); }));
+    EXPECT_FALSE(waitFor([&]() { return h->operationCount() > 0; }, 300)) << "another reader's card was read";
+    EXPECT_EQ(ctl.state(), int(State::ReaderMissing));
+}
+
+// The named reader is there but holds no card: still that reader, by name, with
+// the other card on offer rather than taken.
+TEST(CredentialController, ANamedReaderWithoutACardOffersTheOthers)
+{
+    using State = Credentials::CredentialController::State;
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
+    cfg.hasCard = false;
+    cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
+    cfg.credRecords = {userPinRecord()};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    h.emitReaderArrivesEmpty();
+    const QString reader2 = QStringLiteral("/org/librescrs/Agent/reader/1");
+    ASSERT_TRUE(waitFor([&]() { return client->reader(reader2) != nullptr; }));
+    const QString card2 = h.emitArrivedReaderCardAdded(Client::Cap::PinManagement | Client::Cap::Pki);
+    ASSERT_TRUE(waitFor([&]() { return client->card(card2) != nullptr; }));
+    h.emitArrivedReaderHasCard();
+    ASSERT_TRUE(waitFor([&]() { return client->reader(reader2)->cardId() == card2; }));
+
+    Credentials::CredentialController ctl(client);
+    ctl.bindReader(h.readerPath());
+    EXPECT_FALSE(waitFor([&]() { return h.operationCount() > 0; }, 300)) << "another reader's card was read";
+    EXPECT_EQ(ctl.state(), int(State::NoCard));
+    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake"));
+    ASSERT_EQ(ctl.readerChoices().size(), 1);
+    EXPECT_EQ(ctl.readerChoices().at(0).toMap().value(QStringLiteral("id")).toString(), reader2);
+
+    // The card put into the named reader is managed without a further question.
+    h.setCardPresent(true);
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake"));
+    EXPECT_TRUE(ctl.readerChoices().isEmpty());
 }
 
 // A transient read failure (the list op finishes Error) lands on ReadFailed — NOT
@@ -1461,6 +1680,7 @@ TEST(CredentialController, BoundReaderWithAResolvingCardIsNoCardNeverNotManageab
     settle(200);
     EXPECT_EQ(ctl.state(), int(ControllerState::NoCard)) << "a card still being resolved is not judged yet";
     EXPECT_EQ(h.operationCount(), 0) << "nothing is asked of a card the agent has not finished";
+    EXPECT_TRUE(ctl.cardDetected()) << "a card is in the reader";
 
     const unsigned caps = Client::Cap::PinManagement;
     h.setCardCapabilitiesSilently(caps);
@@ -1470,7 +1690,28 @@ TEST(CredentialController, BoundReaderWithAResolvingCardIsNoCardNeverNotManageab
     ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(ControllerState::Loading); }))
         << "the end of the resolution must reach the window, which then lists the card";
     EXPECT_FALSE(states.contains(int(ControllerState::NotManageable))) << "never judged before the agent finished";
+    EXPECT_FALSE(ctl.cardDetected());
     h.releaseOperations();
+}
+
+// The same with no reader named, and with the card gone again: only then is
+// there no card.
+TEST(CredentialController, WithNoReaderNamedACardStillBeingRecognisedIsDetected)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::PinManagement;
+    cfg.resolution = QStringLiteral("resolving");
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = std::make_shared<Client::AgentClient>();
+    ASSERT_TRUE(client->isAvailable());
+    Credentials::CredentialController ctl(client);
+    ASSERT_TRUE(waitFor([&]() { return ctl.cardDetected(); }));
+    EXPECT_EQ(ctl.state(), int(ControllerState::NoCard));
+
+    h.setCardPresent(false);
+    EXPECT_TRUE(waitFor([&]() { return !ctl.cardDetected(); }));
+    EXPECT_EQ(ctl.state(), int(ControllerState::NoCard));
 }
 
 // A capability desync — the client's cached card capabilities still advertise
@@ -1576,12 +1817,12 @@ TEST(CredentialController, CancelledMutationRendersNeutralNotError)
     EXPECT_TRUE(ctl.resultMessage().isEmpty()) << "a cancel shows no banner text";
 }
 
-// Launch order: main.cpp constructs the controller (the QML load)
-// and applies the explicit --reader target only AFTERWARDS. On a multi-reader
-// machine the first-reader-with-card fallback must NOT fire in that window: constructing the
-// controller must mint ZERO ops (no wrong-card ListCredentials, whose CAN
-// prompt the window could never dismiss), and after the bind exactly ONE list
-// runs — the target card's.
+// Launch order: main.cpp constructs the controller (the QML load) and applies
+// the explicit --reader target only AFTERWARDS. On a multi-reader machine the
+// choice for a window with no reader named must NOT be made in that gap:
+// constructing the controller must mint ZERO ops (no wrong-card
+// ListCredentials, whose CAN prompt the window could never dismiss), and after
+// the bind exactly ONE list runs — the target card's.
 TEST(CredentialController, CtorDoesNotProbeBeforeExplicitBindTarget)
 {
     using State = Credentials::CredentialController::State;
@@ -1613,7 +1854,7 @@ TEST(CredentialController, CtorDoesNotProbeBeforeExplicitBindTarget)
     // …then the explicit target is bound.
     ctl.bindReader(reader2);
     ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
-    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake2")) << "the explicit target wins, not the fallback";
+    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake2")) << "the explicit target wins, not the first card";
     EXPECT_EQ(h.operationCount(), 2) << "exactly ONE ListCredentials + the one key read — the target card's; zero on "
                                         "the non-target card (the deferred first classify must not double-list either)";
 }
@@ -1794,16 +2035,15 @@ TEST(CredentialController, RefusedVerbClearsStaleRemovalNotice)
 }
 
 // A registry event while a verb is in flight must NOT re-resolve the binding:
-// with a fallback binding, a card inserted in ANOTHER reader would re-target
-// bindCard() mid-mutation, whose detach silently cancels the user's in-flight
-// PIN change and dismisses the secure prompt. The binding stays pinned until
-// the mutation lands; the post-mutation re-list runs on the SAME card.
+// re-targeting bindCard() mid-mutation would silently cancel the user's
+// in-flight PIN change and dismiss the secure prompt. The binding stays pinned
+// until the mutation lands; the post-mutation re-list runs on the SAME card.
 TEST(CredentialController, RegistryEventDuringMutationDoesNotRetargetBinding)
 {
     using State = Credentials::CredentialController::State;
     FakeAgent::Config cfg;
     cfg.capabilities = Client::Cap::PinManagement | Client::Cap::Pki;
-    cfg.hasCard = false; // reader/0 (first by path — the fallback trap) starts EMPTY
+    cfg.hasCard = false; // reader/0 (first by path) starts EMPTY
     cfg.credResult = QVariantMap{{QStringLiteral("outcome"), QStringLiteral("ok")}};
     cfg.credRecords = {userPinRecord()};
     Harness h(cfg, BusNames::UniqueAndWellKnown);
@@ -1811,8 +2051,8 @@ TEST(CredentialController, RegistryEventDuringMutationDoesNotRetargetBinding)
     auto client = std::make_shared<Client::AgentClient>();
     ASSERT_TRUE(client->isAvailable());
 
-    // A second reader arrives holding a manageable card; the UNBOUND controller
-    // fallback-binds to it (the only reader with a card).
+    // A second reader arrives holding a manageable card; with no reader named
+    // the controller binds to it (the only card).
     h.emitReaderArrivesEmpty();
     const QString reader2 = QStringLiteral("/org/librescrs/Agent/reader/1");
     ASSERT_TRUE(waitFor([&]() { return client->reader(reader2) != nullptr; }));
@@ -1821,7 +2061,7 @@ TEST(CredentialController, RegistryEventDuringMutationDoesNotRetargetBinding)
     h.emitArrivedReaderHasCard();
     ASSERT_TRUE(waitFor([&]() { return client->reader(reader2)->cardId() == card2; }));
 
-    Credentials::CredentialController ctl(client); // never bindReader() — fallback binding
+    Credentials::CredentialController ctl(client); // never bindReader()
     ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
     ASSERT_EQ(ctl.readerLabel(), QStringLiteral("Fake2"));
 
@@ -1831,8 +2071,8 @@ TEST(CredentialController, RegistryEventDuringMutationDoesNotRetargetBinding)
     ASSERT_EQ(ctl.state(), int(State::Working));
     ASSERT_EQ(h.cancelledOperationCount(), 0);
 
-    // A card lands in reader/0 — the FIRST reader by path, exactly what the
-    // fallback would re-resolve to. The in-flight mutation must survive.
+    // A card lands in reader/0, the FIRST reader by path. The in-flight
+    // mutation must survive.
     h.setCardPresent(true);
     EXPECT_FALSE(waitFor([&]() { return h.cancelledOperationCount() > 0; }, 300))
         << "a registry event mid-mutation must not cancel the user's in-flight verb";
@@ -1846,15 +2086,10 @@ TEST(CredentialController, RegistryEventDuringMutationDoesNotRetargetBinding)
     EXPECT_FALSE(ctl.resultMessage().isEmpty()) << "the verb's own result banner rendered (not a cancel)";
 }
 
-// An EXPLICIT re-bind to a stale/unresolvable reader path while a mutation is
-// in flight detaches the verb — and then refresh()'s fallback may re-resolve to
-// the SAME card. bindCard() short-circuits on the same live card (no
-// resetListState), classify() reaches startListCredentials, and the settled
-// latch (m_listSettled) early-returns: without forcing re-classification past
-// the latch, NO transition ever fires — the window strands in Working forever,
-// with a focus-trapped scrim and a DEAD Cancel (cancel() finds nothing in
-// flight once the verb detached). The contract: Working must exit, and Cancel
-// must never be dead while the scrim shows.
+// An EXPLICIT re-bind to a reader that is not there while a mutation is in
+// flight abandons the verb. Working must exit — a focus-trapped scrim whose
+// Cancel finds nothing in flight must never stay up — and coming back to the
+// card must show it afresh, since the abandoned verb may have reached it.
 TEST(CredentialController, StaleRebindDuringMutationExitsWorking)
 {
     using State = Credentials::CredentialController::State;
@@ -1870,28 +2105,27 @@ TEST(CredentialController, StaleRebindDuringMutationExitsWorking)
     ctl.bindReader(h.readerPath());
     ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
 
+    // Let the key read behind the listing finish: a re-bind cancels it too, and
+    // the count below is about the verb alone.
+    waitFor([]() { return false; }, 100);
+
     // Launch a verb, held in flight so the re-bind lands during Working.
     h.mutateConfig([](FakeAgent::Config& c) { c.operationDelayMs = 400; });
     ctl.changePin(QStringLiteral("user:0x86"));
     ASSERT_EQ(ctl.state(), int(State::Working));
     ASSERT_EQ(h.cancelledOperationCount(), 0);
 
-    // A second launch re-binds to a reader path that never existed: the verb
-    // detaches, and the fallback re-resolves to the SAME (only) card.
+    // A second launch re-binds to a reader path that never existed.
     ctl.bindReader(QStringLiteral("/org/librescrs/Agent/reader/99"));
 
-    // Working must exit — a modal scrim whose Cancel can no longer reach
-    // anything in flight must never stay up.
-    EXPECT_NE(ctl.state(), int(State::Working))
+    EXPECT_EQ(ctl.state(), int(State::ReaderMissing))
         << "an explicit re-bind that detaches the verb must exit Working, not strand the scrim";
     // The detached verb was cancelled agent-side (its secure prompt dismissed).
     ASSERT_TRUE(waitFor([&]() { return h.cancelledOperationCount() == 1; }))
         << "the detached mutation must be cancelled agent-side";
-    // The fallback re-classifies the same card past the settled latch and the
-    // window converges on a live, actionable dashboard.
-    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }))
-        << "the stale re-bind's fallback re-classification must settle back to Ready";
-    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake")) << "the fallback re-resolved to the same reader";
+    ctl.bindReader(h.readerPath());
+    ASSERT_TRUE(waitFor([&]() { return ctl.state() == int(State::Ready); }));
+    EXPECT_EQ(ctl.readerLabel(), QStringLiteral("Fake"));
 }
 
 // The mid-LIST variant: pulling the card while the credential list is being read

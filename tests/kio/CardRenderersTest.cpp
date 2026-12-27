@@ -43,6 +43,22 @@ TEST(CardRenderers, CertInfoShowsPurposeTrustNotEvaluatedQualifiedUnknown)
     EXPECT_TRUE(txt.contains(QStringLiteral("Issuer: MUP CA")));
 }
 
+// The agent says whether the certificate is qualified; the file repeats it, and
+// says "unknown" only when the agent did not.
+TEST(CardRenderers, CertInfoSaysWhetherTheCertificateIsQualified)
+{
+    LibreSCRS::AgentClient::CertificateInfo v;
+    v.subject = QStringLiteral("Pera");
+    v.qualifiedESignature = true;
+    EXPECT_TRUE(renderCertInfoTxt(v).contains(QStringLiteral("Qualified: yes\n")))
+        << renderCertInfoTxt(v).toStdString();
+    v.qualifiedESignature = false;
+    EXPECT_TRUE(renderCertInfoTxt(v).contains(QStringLiteral("Qualified: no\n"))) << renderCertInfoTxt(v).toStdString();
+    v.qualifiedESignature.reset();
+    EXPECT_TRUE(renderCertInfoTxt(v).contains(QStringLiteral("Qualified: unknown\n")))
+        << renderCertInfoTxt(v).toStdString();
+}
+
 // The validity line in a cert info.txt is a STABLE FILE's contents: users diff
 // and script against it, so it must read the same under every locale and every
 // reader's time zone. Both halves are asserted here, because both can drift:

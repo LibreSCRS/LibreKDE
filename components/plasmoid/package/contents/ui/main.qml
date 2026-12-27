@@ -35,6 +35,21 @@ PlasmoidItem {
         viewActive: root.expanded
     }
 
+    // The file dialog takes the focus and may leave the popup closed; a question
+    // nobody can see would hold the sign forever, and a file that was not signed
+    // would look signed.
+    Connections {
+        target: root.smartCard
+        function onSignQuestionChanged() {
+            if (root.smartCard.signQuestion.length > 0)
+                root.expanded = true
+        }
+        function onSignNoticeChanged() {
+            if (root.smartCard.signNotice.length > 0)
+                root.expanded = true
+        }
+    }
+
     // Localized, state-aware status line: the panel hover tooltip's subtext
     // (stock Plasma applets surface their state here; the main text
     // stays the default applet title) and the compact icon's accessible
@@ -60,7 +75,9 @@ PlasmoidItem {
         statusText: root.statusText
     }
 
-    fullRepresentation: Loader {
+    fullRepresentation: CardView {
+        smartCard: root.smartCard
+
         Layout.minimumWidth: Kirigami.Units.gridUnit * 22
         Layout.minimumHeight: Kirigami.Units.gridUnit * 14
         // A bounded popup size (plasmashell sizes the dialog from the
@@ -69,20 +86,5 @@ PlasmoidItem {
         // past the panel edge on a real card's ~25-30 rows.
         Layout.preferredWidth: Kirigami.Units.gridUnit * 24
         Layout.preferredHeight: Kirigami.Units.gridUnit * 26
-
-        // Auto mode holding two or more cards -> master-detail; a single card
-        // (or a widget bound to one reader) collapses straight to the detail
-        // The capability-state switch itself (incl. UnknownCard /
-        // AgentUnavailable + the state fade) lives in CardDetail.qml.
-        sourceComponent: (Plasmoid.configuration.boundReaderName === ""
-                          && root.smartCard.readersWithCards.length >= 2)
-                         ? multiCardComp : detailComp
-
-        // The same fade-in on the master-detail <-> single-detail swap.
-        onLoaded: viewFade.reveal(item)
-        FadeIn { id: viewFade }
-
-        Component { id: detailComp;    CardDetail     { smartCard: root.smartCard } }
-        Component { id: multiCardComp; MultiCardState { smartCard: root.smartCard } }
     }
 }

@@ -1990,8 +1990,8 @@ TEST(SmartCardHandler, BusyClearsWhenActiveCardSwitchedMidRead)
 
 // The plasmoid "Sign a file…" entry: signFile() drives the shared SignJob over
 // the handler's bound card, forwarding an input fd + the MIME-derived
-// {format,packaging} to Card1.Sign. The plasmoid injects its OWN non-QtWidgets
-// seams; SignJob auto-picks the lone signing cert, so the chooser never fires.
+// {format,packaging} to Card1.Sign. A lone signing cert is signed with straight
+// away, so nothing is asked.
 // Assert the wire Sign carries the right cert, options, and input bytes.
 TEST(SmartCardHandler, SignFileDrivesWireSign)
 {
@@ -2064,62 +2064,149 @@ TEST(SmartCardHandler, SignFileNeverReplacesAnExistingSignedFile)
     EXPECT_EQ(written.readAll(), QByteArray("FAKE-SIGNED-ARTIFACT"));
 }
 
-// A multi-signing-cert card signs with the deterministic FIRST cert — but the
-// implicit pick must never stay silent: the reader's sign result carries the
-// picked cert's display name (subjectCn) so the success banner can say which
-// cert signed. A lone auto-selected cert (SignJob never invokes the chooser)
-// carries an EMPTY label — no callout for the unambiguous common case.
-TEST(SmartCardHandler, SignSuccessNamesImplicitlyPickedCertOnlyForMultiCert)
+namespace {
+
+// Write @p contents to a fresh file in @p dir and return its file:// URL.
+QString signableFile(const QTemporaryDir& dir, const QString& name, const QByteArray& contents)
 {
-    // Multi-cert: label = first cert's subjectCn.
-    {
-        FakeAgent::Config cfg;
-        cfg.capabilities = Client::Cap::Pki;
-        cfg.certScript = {{QStringLiteral("cert-a"), true, QStringLiteral("Alpha")},
-                          {QStringLiteral("cert-b"), true, QStringLiteral("Beta")}};
-        Harness h(cfg, BusNames::UniqueAndWellKnown);
-        auto handler = makeHandler(h);
-        ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::PkiOnly); }));
+    const QString path = dir.filePath(name);
+    QFile f(path);
+    EXPECT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write(contents);
+    f.close();
+    return QUrl::fromLocalFile(path).toString();
+}
 
-        QTemporaryDir dir;
-        const QString input = dir.filePath(QStringLiteral("doc.pdf"));
-        QFile f(input);
-        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
-        f.write("%PDF-1.4\nmulticert\n");
-        f.close();
-        handler->signFile(QUrl::fromLocalFile(input).toString());
-        ASSERT_TRUE(waitFor([&]() {
-            return handler->signResult().value(QStringLiteral("outcome")).toInt() ==
-                   static_cast<int>(SmartCardHandler::SignOutcome::Succeeded);
-        }));
-        EXPECT_EQ(h.lastSignCertId(), QStringLiteral("cert-a"));
-        EXPECT_EQ(handler->signResult().value(QStringLiteral("certLabel")).toString(), QStringLiteral("Alpha"))
-            << "the implicit first-cert pick must be surfaced by name";
-    }
+} // namespace
 
-    // Lone cert: auto-selected without the chooser -> empty label.
-    {
-        FakeAgent::Config cfg;
-        cfg.capabilities = Client::Cap::Pki;
-        cfg.certScript = {{QStringLiteral("cert-sign"), true, QStringLiteral("Signer")}};
-        Harness h(cfg, BusNames::UniqueAndWellKnown);
-        auto handler = makeHandler(h);
-        ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::PkiOnly); }));
+// A card with several signing certificates is never signed with on a guess: the
+// widget publishes the question and waits. The rows carry what tells the
+// certificates apart, in the agent's order, and nothing says one is preferred.
+// The result then confirms which certificate signed.
+TEST(SmartCardHandler, SeveralSigningCertificatesAreAskedAboutAndTheAnswerSigns)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {
+        {QStringLiteral("cert-a"), true, QStringLiteral("Alpha"), QStringLiteral("Test CA"), {}, {}, 0b11},
+        {QStringLiteral("cert-b"), true, QStringLiteral("Beta"), QStringLiteral("Test CA"), {}, {}, 0b01}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::PkiOnly); }));
+    EXPECT_TRUE(handler->signQuestion().isEmpty());
 
-        QTemporaryDir dir;
-        const QString input = dir.filePath(QStringLiteral("doc.pdf"));
-        QFile f(input);
-        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
-        f.write("%PDF-1.4\nlonecert\n");
-        f.close();
-        handler->signFile(QUrl::fromLocalFile(input).toString());
-        ASSERT_TRUE(waitFor([&]() {
-            return handler->signResult().value(QStringLiteral("outcome")).toInt() ==
-                   static_cast<int>(SmartCardHandler::SignOutcome::Succeeded);
-        }));
-        EXPECT_TRUE(handler->signResult().value(QStringLiteral("certLabel")).toString().isEmpty())
-            << "a lone auto-selected cert needs no callout";
-    }
+    QTemporaryDir dir;
+    QSignalSpy questionChanged(handler.get(), &SmartCardHandler::signQuestionChanged);
+    handler->signFile(signableFile(dir, QStringLiteral("doc.pdf"), QByteArray("%PDF-1.4\nmulticert\n")));
+    ASSERT_TRUE(waitFor([&]() { return !handler->signQuestion().isEmpty(); }));
+    EXPECT_EQ(questionChanged.count(), 1);
+    EXPECT_TRUE(handler->signingBusy());
+
+    const QVariantList question = handler->signQuestion();
+    ASSERT_EQ(question.size(), 2);
+    EXPECT_EQ(question.at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Alpha"));
+    EXPECT_EQ(question.at(0).toMap().value(QStringLiteral("purpose")).toString(), QStringLiteral("Signature"));
+    EXPECT_EQ(question.at(0).toMap().value(QStringLiteral("issuer")).toString(), QStringLiteral("issuer: Test CA"));
+    EXPECT_EQ(question.at(1).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Beta"));
+    EXPECT_EQ(question.at(1).toMap().value(QStringLiteral("purpose")).toString(), QStringLiteral("Authentication"));
+
+    waitFor([]() { return false; }, 200);
+    EXPECT_EQ(h.signCallCount(), 0) << "nothing is signed before the user has chosen";
+
+    handler->answerSignQuestion(QStringLiteral("cert-x")); // not on offer
+    EXPECT_EQ(handler->signQuestion().size(), 2);
+
+    handler->answerSignQuestion(QStringLiteral("cert-b"));
+    EXPECT_TRUE(handler->signQuestion().isEmpty());
+    EXPECT_TRUE(handler->signingBusy());
+    ASSERT_TRUE(waitFor([&]() {
+        return handler->signResult().value(QStringLiteral("outcome")).toInt() ==
+               static_cast<int>(SmartCardHandler::SignOutcome::Succeeded);
+    }));
+    EXPECT_EQ(h.lastSignCertId(), QStringLiteral("cert-b"));
+    EXPECT_EQ(handler->signResult().value(QStringLiteral("certLabel")).toString(), QStringLiteral("Beta"));
+}
+
+// One signing certificate: signed with straight away, and the result needs no
+// certificate name.
+TEST(SmartCardHandler, ALoneSigningCertificateSignsWithoutAQuestion)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-sign"), true, QStringLiteral("Signer")},
+                      {QStringLiteral("cert-auth"), false, QStringLiteral("Signer")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::PkiOnly); }));
+
+    QTemporaryDir dir;
+    QSignalSpy questionChanged(handler.get(), &SmartCardHandler::signQuestionChanged);
+    handler->signFile(signableFile(dir, QStringLiteral("doc.pdf"), QByteArray("%PDF-1.4\nlonecert\n")));
+    ASSERT_TRUE(waitFor([&]() {
+        return handler->signResult().value(QStringLiteral("outcome")).toInt() ==
+               static_cast<int>(SmartCardHandler::SignOutcome::Succeeded);
+    }));
+    EXPECT_EQ(questionChanged.count(), 0);
+    EXPECT_TRUE(handler->signResult().value(QStringLiteral("certLabel")).toString().isEmpty());
+}
+
+// Cancel ends the sign without an error to dismiss, and the next one asks anew.
+TEST(SmartCardHandler, CancellingTheCertificateQuestionEndsTheSign)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-a"), true, QStringLiteral("Alpha")},
+                      {QStringLiteral("cert-b"), true, QStringLiteral("Beta")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::PkiOnly); }));
+
+    QTemporaryDir dir;
+    const QString file = signableFile(dir, QStringLiteral("doc.pdf"), QByteArray("%PDF-1.4\ncancel\n"));
+    handler->signFile(file);
+    ASSERT_TRUE(waitFor([&]() { return !handler->signQuestion().isEmpty(); }));
+    handler->cancelSignQuestion();
+    EXPECT_TRUE(handler->signQuestion().isEmpty());
+    EXPECT_FALSE(handler->signingBusy());
+    EXPECT_EQ(handler->signResult().value(QStringLiteral("outcome")).toInt(),
+              static_cast<int>(SmartCardHandler::SignOutcome::None));
+
+    handler->signFile(file);
+    ASSERT_TRUE(waitFor([&]() { return handler->signQuestion().size() == 2; }));
+    EXPECT_EQ(h.signCallCount(), 0);
+}
+
+// The card is pulled while the question is open: the question goes with it, the
+// reader is free again, and a card put back in does not find it waiting.
+TEST(SmartCardHandler, ACardPulledDuringTheCertificateQuestionEndsIt)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-a"), true, QStringLiteral("Alpha")},
+                      {QStringLiteral("cert-b"), true, QStringLiteral("Beta")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::PkiOnly); }));
+
+    QTemporaryDir dir;
+    const QString file = signableFile(dir, QStringLiteral("doc.pdf"), QByteArray("%PDF-1.4\npulled\n"));
+    handler->signFile(file);
+    ASSERT_TRUE(waitFor([&]() { return !handler->signQuestion().isEmpty(); }));
+
+    h.setCardPresent(false);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::NoCard); }));
+    ASSERT_TRUE(waitFor([&]() { return handler->signQuestion().isEmpty() && !handler->signingBusy(); }));
+    handler->answerSignQuestion(QStringLiteral("cert-a")); // a click that was already on its way
+
+    h.setCardPresent(true);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::PkiOnly); }));
+    EXPECT_TRUE(handler->signQuestion().isEmpty());
+    EXPECT_FALSE(handler->signingBusy());
+    EXPECT_EQ(h.signCallCount(), 0);
+
+    handler->signFile(file);
+    EXPECT_TRUE(waitFor([&]() { return handler->signQuestion().size() == 2; }))
+        << "the reader must be able to sign again after the abandoned question";
 }
 
 // The banner says which conformance level came out, which is not necessarily
@@ -2179,17 +2266,6 @@ void arrangeTwoSigningCards(Harness& h, SmartCardHandler& handler)
     h.emitArrivedReaderHasCard();
     ASSERT_TRUE(waitFor([&]() { return handler.readersWithCards().size() == 2; }));
     ASSERT_EQ(handler.readerName(), QStringLiteral("Fake"));
-}
-
-// Write @p contents to a fresh file in @p dir and return its file:// URL.
-QString signableFile(const QTemporaryDir& dir, const QString& name, const QByteArray& contents)
-{
-    const QString path = dir.filePath(name);
-    QFile f(path);
-    EXPECT_TRUE(f.open(QIODevice::WriteOnly));
-    f.write(contents);
-    f.close();
-    return QUrl::fromLocalFile(path).toString();
 }
 
 } // namespace
@@ -2257,6 +2333,246 @@ TEST(SmartCardHandler, ASecondReaderCanSignWhileTheFirstSignIsInFlight)
     // …and they overlap: the first reader's sign is still running now.
     handler->selectReader(QStringLiteral("Fake"));
     EXPECT_TRUE(handler->signingBusy()) << "both signs are in flight at the same moment";
+}
+
+// A question belongs to the reader it was asked for. The other reader neither
+// shows it nor waits for it, an answer given there does not reach it, and it is
+// still open when the user comes back.
+TEST(SmartCardHandler, TheCertificateQuestionBelongsToItsReader)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-a"), true, QStringLiteral("Alpha")},
+                      {QStringLiteral("cert-b"), true, QStringLiteral("Beta")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    arrangeTwoSigningCards(h, *handler);
+
+    QTemporaryDir dir;
+    handler->signFile(signableFile(dir, QStringLiteral("alpha.pdf"), QByteArray("%PDF-1.4\nalpha\n")));
+    ASSERT_TRUE(waitFor([&]() { return !handler->signQuestion().isEmpty(); }));
+
+    handler->selectReader(QStringLiteral("Fake2"));
+    EXPECT_TRUE(handler->signQuestion().isEmpty());
+    EXPECT_FALSE(handler->signingBusy());
+    handler->answerSignQuestion(QStringLiteral("cert-a"));
+    handler->cancelSignQuestion();
+
+    // The second reader asks and signs on its own meanwhile.
+    handler->signFile(signableFile(dir, QStringLiteral("beta.pdf"), QByteArray("%PDF-1.4\nbeta\n")));
+    ASSERT_TRUE(waitFor([&]() { return !handler->signQuestion().isEmpty(); }));
+    handler->answerSignQuestion(QStringLiteral("cert-b"));
+    ASSERT_TRUE(waitFor([&]() { return QFile::exists(dir.filePath(QStringLiteral("beta-signed.pdf"))); }));
+    EXPECT_EQ(h.signCallCount(), 1);
+
+    handler->selectReader(QStringLiteral("Fake"));
+    EXPECT_EQ(handler->signQuestion().size(), 2) << "the first reader's question is still open";
+    handler->answerSignQuestion(QStringLiteral("cert-a"));
+    ASSERT_TRUE(waitFor([&]() { return QFile::exists(dir.filePath(QStringLiteral("alpha-signed.pdf"))); }));
+    EXPECT_EQ(h.lastSignCertId(), QStringLiteral("cert-a"));
+}
+
+// The card signs that was on display when the user asked to sign, not the one on
+// display when they are done choosing the file.
+TEST(SmartCardHandler, AFileChosenAfterTheCardLeftIsNotSignedWithAnother)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-sign"), true, QStringLiteral("Signer")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    arrangeTwoSigningCards(h, *handler);
+    QTemporaryDir dir;
+    const QString file = signableFile(dir, QStringLiteral("alpha.pdf"), QByteArray("%PDF-1.4\nalpha\n"));
+
+    // Another reader's card takes over the display meanwhile.
+    handler->beginFileChoice();
+    h.setCardPresent(false);
+    ASSERT_TRUE(waitFor([&]() { return handler->readerName() == QStringLiteral("Fake2"); }));
+    handler->signFile(file);
+    EXPECT_FALSE(handler->signingBusy());
+    EXPECT_FALSE(waitFor([&]() { return h.signCallCount() > 0; }, 300)) << "signed with a card the user did not pick";
+    EXPECT_TRUE(handler->signNotice().contains(QStringLiteral("Fake"))) << handler->signNotice().toStdString();
+    EXPECT_FALSE(QFile::exists(dir.filePath(QStringLiteral("alpha-signed.pdf"))));
+
+    // Asking again starts afresh, and the notice goes.
+    handler->beginFileChoice();
+    EXPECT_TRUE(handler->signNotice().isEmpty());
+    handler->signFile(file);
+    ASSERT_TRUE(waitFor([&]() { return QFile::exists(dir.filePath(QStringLiteral("alpha-signed.pdf"))); }));
+    EXPECT_EQ(h.signCallCount(), 1);
+}
+
+TEST(SmartCardHandler, AFileChosenAfterTheCardWasReplacedInItsReaderIsNotSigned)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-sign"), true, QStringLiteral("Signer")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::PkiOnly); }));
+    QTemporaryDir dir;
+    const QString file = signableFile(dir, QStringLiteral("alpha.pdf"), QByteArray("%PDF-1.4\nalpha\n"));
+
+    handler->beginFileChoice();
+    h.setCardPresent(false);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::NoCard); }));
+    h.setCardPresent(true);
+    ASSERT_TRUE(waitFor([&]() { return handler->state() == static_cast<int>(State::PkiOnly); }));
+    handler->signFile(file);
+    EXPECT_FALSE(waitFor([&]() { return h.signCallCount() > 0; }, 300)) << "signed with a card the user did not pick";
+    EXPECT_FALSE(handler->signNotice().isEmpty());
+    handler->dismissSignNotice();
+    EXPECT_TRUE(handler->signNotice().isEmpty());
+}
+
+// The user may look at another card while the file dialog is open; the card they
+// asked to sign with is still there and still the one.
+TEST(SmartCardHandler, AFileChosenWhileAnotherCardIsShownIsSignedWithTheFirst)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-sign"), true, QStringLiteral("Signer")}};
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    arrangeTwoSigningCards(h, *handler);
+    QTemporaryDir dir;
+
+    handler->beginFileChoice();
+    handler->selectReader(QStringLiteral("Fake2"));
+    handler->signFile(signableFile(dir, QStringLiteral("alpha.pdf"), QByteArray("%PDF-1.4\nalpha\n")));
+    EXPECT_FALSE(handler->signingBusy()) << "the card on display is not the one signing";
+    EXPECT_TRUE(handler->signNotice().isEmpty());
+    handler->selectReader(QStringLiteral("Fake"));
+    EXPECT_TRUE(waitFor([&]() {
+        return handler->signResult().value(QStringLiteral("outcome")).toInt() ==
+               static_cast<int>(SmartCardHandler::SignOutcome::Succeeded);
+    }));
+}
+
+namespace {
+
+// Two signing certificates per card, and only the SECOND reader holding a card:
+// one put into the first reader is then what Auto would turn to.
+FakeAgent::Config askingCards()
+{
+    FakeAgent::Config cfg;
+    cfg.hasCard = false;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.certScript = {{QStringLiteral("cert-a"), true, QStringLiteral("Alpha")},
+                      {QStringLiteral("cert-b"), true, QStringLiteral("Beta")}};
+    return cfg;
+}
+
+void arrangeCardInTheSecondReader(Harness& h, SmartCardHandler& handler)
+{
+    h.emitReaderArrivesEmpty();
+    ASSERT_TRUE(waitFor([&]() { return handler.availableReaderNames().size() == 2; }));
+    h.emitArrivedReaderCardAdded(Client::Cap::Pki);
+    h.emitArrivedReaderHasCard();
+    ASSERT_TRUE(waitFor([&]() { return handler.readerName() == QStringLiteral("Fake2"); }));
+}
+
+} // namespace
+
+// Auto follows the cards, but not away from a question the user is reading.
+TEST(SmartCardHandler, AutoKeepsTheReaderWhoseQuestionIsOpen)
+{
+    Harness h(askingCards(), BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    arrangeCardInTheSecondReader(h, *handler);
+    QTemporaryDir dir;
+    handler->signFile(signableFile(dir, QStringLiteral("alpha.pdf"), QByteArray("%PDF-1.4\nalpha\n")));
+    ASSERT_TRUE(waitFor([&]() { return !handler->signQuestion().isEmpty(); }));
+
+    h.setCardPresent(true);
+    ASSERT_TRUE(waitFor([&]() { return handler->readersWithCards().size() == 2; }));
+    EXPECT_EQ(handler->readerName(), QStringLiteral("Fake2"));
+    EXPECT_EQ(handler->signQuestion().size(), 2);
+    EXPECT_TRUE(handler->readersAwaitingAnswer().contains(QStringLiteral("Fake2")));
+
+    // With the question gone the next card change is followed as ever.
+    handler->cancelSignQuestion();
+    EXPECT_TRUE(handler->readersAwaitingAnswer().isEmpty());
+    h.setCardPresent(false);
+    ASSERT_TRUE(waitFor([&]() { return handler->readersWithCards().size() == 1; }));
+    h.setCardPresent(true);
+    EXPECT_TRUE(waitFor([&]() { return handler->readerName() == QStringLiteral("Fake"); }));
+}
+
+// The question may arrive only after the other card did.
+TEST(SmartCardHandler, AutoWaitsForAQuestionThatIsStillToCome)
+{
+    FakeAgent::Config cfg = askingCards();
+    cfg.operationDelayMs = 400;
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    arrangeCardInTheSecondReader(h, *handler);
+    QTemporaryDir dir;
+    handler->signFile(signableFile(dir, QStringLiteral("alpha.pdf"), QByteArray("%PDF-1.4\nalpha\n")));
+    h.setCardPresent(true);
+    ASSERT_TRUE(waitFor([&]() { return handler->readersWithCards().size() == 2; }));
+    EXPECT_TRUE(waitFor([&]() { return !handler->signQuestion().isEmpty(); }))
+        << "the question came up on a reader that is not shown";
+
+    // Answered, the reader no longer holds the display.
+    handler->answerSignQuestion(QStringLiteral("cert-b"));
+    h.setCardPresent(false);
+    ASSERT_TRUE(waitFor([&]() { return handler->readersWithCards().size() == 1; }));
+    h.setCardPresent(true);
+    EXPECT_TRUE(waitFor([&]() { return handler->readerName() == QStringLiteral("Fake"); }));
+}
+
+// Another card came on display by itself while the file was being chosen. The
+// sign goes to the card it was asked for, and so does the display.
+TEST(SmartCardHandler, AutoReturnsToTheCardTheFileWasChosenFor)
+{
+    Harness h(askingCards(), BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    arrangeCardInTheSecondReader(h, *handler);
+    QTemporaryDir dir;
+    handler->beginFileChoice();
+    h.setCardPresent(true);
+    ASSERT_TRUE(waitFor([&]() { return handler->readerName() == QStringLiteral("Fake"); }));
+
+    handler->signFile(signableFile(dir, QStringLiteral("alpha.pdf"), QByteArray("%PDF-1.4\nalpha\n")));
+    EXPECT_EQ(handler->readerName(), QStringLiteral("Fake2"));
+    EXPECT_TRUE(waitFor([&]() { return handler->signQuestion().size() == 2; }));
+}
+
+// Turning to another reader is the user's to do; the reader left waiting is
+// named, and a card coming back does not undo where the user is.
+TEST(SmartCardHandler, AReaderLeftWithAnOpenQuestionIsNamedAsWaiting)
+{
+    Harness h(askingCards(), BusNames::UniqueAndWellKnown);
+    auto handler = makeHandler(h);
+    arrangeCardInTheSecondReader(h, *handler);
+    h.setCardPresent(true);
+    ASSERT_TRUE(waitFor([&]() { return handler->readersWithCards().size() == 2; }));
+    handler->selectReader(QStringLiteral("Fake2"));
+    QTemporaryDir dir;
+    handler->signFile(signableFile(dir, QStringLiteral("alpha.pdf"), QByteArray("%PDF-1.4\nalpha\n")));
+    ASSERT_TRUE(waitFor([&]() { return !handler->signQuestion().isEmpty(); }));
+
+    handler->selectReader(QStringLiteral("Fake"));
+    ASSERT_EQ(handler->readerName(), QStringLiteral("Fake"));
+    EXPECT_EQ(handler->readersAwaitingAnswer(), QStringList{QStringLiteral("Fake2")});
+
+    // The shown card is pulled: the waiting reader comes up, and stays up when
+    // the card returns.
+    h.setCardPresent(false);
+    ASSERT_TRUE(waitFor([&]() { return handler->readerName() == QStringLiteral("Fake2"); }));
+    h.setCardPresent(true);
+    ASSERT_TRUE(waitFor([&]() { return handler->readersWithCards().size() == 2; }));
+    EXPECT_EQ(handler->readerName(), QStringLiteral("Fake2"));
+    EXPECT_FALSE(handler->signQuestion().isEmpty());
+
+    // The same pick again is still a pick.
+    handler->selectReader(QStringLiteral("Fake"));
+    EXPECT_EQ(handler->readerName(), QStringLiteral("Fake"));
+    handler->selectReader(QStringLiteral("Fake2"));
+    handler->answerSignQuestion(QStringLiteral("cert-a"));
+    EXPECT_TRUE(handler->readersAwaitingAnswer().isEmpty());
 }
 
 // The result banner is STATE, not an event. A sign that finishes while another
@@ -2336,13 +2652,14 @@ TEST(SmartCardHandler, ASwappedCardDoesNotInheritThePreviousCardsSignResult)
 
 // Spec test (b): the plasmoid "Sign a file…" and the Purpose path produce a
 // BYTE-IDENTICAL agent Sign request for the same input + cert. Run the plasmoid
-// path (SmartCardHandler::signFile), capture the wire args, then run the Purpose
-// core (a SignJob built as SignPurposeJob builds it) over the same card and the
-// same input content, and compare. The parity is about the REQUEST shape (certId,
-// format/packaging options, input bytes), which is independent of the injected
-// dialog seams: this %PDF input resolves to pades/enveloped whether the MIME is
-// sniffed (plasmoid, empty mimeType) or caller-supplied (Purpose,
-// "application/pdf"), and neither seam fires for a single-cert / fresh-output run.
+// path (SmartCardHandler::signFile), capture the wire args, then run the
+// Purpose core (a SignJob built as SignPurposeJob builds it) over the same card
+// and the same input content, and compare. The parity is about the REQUEST
+// shape (certId, format/packaging options, input bytes), which is independent
+// of how each host asks its questions: this %PDF input resolves to
+// pades/enveloped whether the MIME is sniffed (plasmoid, empty mimeType) or
+// caller-supplied (Purpose, "application/pdf"), and nothing is asked for a
+// single-cert / fresh-output run.
 TEST(SignParity, PlasmoidAndPurposeProduceIdenticalWireSign)
 {
     FakeAgent::Config cfg;
@@ -2395,12 +2712,9 @@ TEST(SignParity, PlasmoidAndPurposeProduceIdenticalWireSign)
         fb.write(content);
     }
 
-    CertChooser pickFirst = [](const QList<Client::CertificateInfo>& c) -> std::optional<QString> {
-        return c.isEmpty() ? std::nullopt : std::optional<QString>(c.first().id);
-    };
     // Same shape as SignPurposeJob::start(): mimeType from Purpose data() (here
     // "application/pdf"), empty formatOverride.
-    auto* job = new SignJob(card2, inputB, QStringLiteral("application/pdf"), QString(), pickFirst, client2);
+    auto* job = new SignJob(card2, inputB, QStringLiteral("application/pdf"), QString(), client2);
     bool done = false;
     QObject::connect(job, &SignJob::succeeded, client2, [&](const QString&) { done = true; });
     QObject::connect(job, &SignJob::failed, client2, [&](const QString&) { done = true; });

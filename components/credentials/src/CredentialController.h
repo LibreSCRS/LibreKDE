@@ -11,6 +11,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QVariantList>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include <memory>
@@ -20,6 +21,7 @@ namespace LibreSCRS::AgentClient {
 class AgentClient;
 class AgentCard;
 class AgentOperation;
+class AgentReader;
 } // namespace LibreSCRS::AgentClient
 
 namespace LibreKDE::Credentials {
@@ -43,7 +45,9 @@ namespace LibreKDE::Credentials {
 /// State machine (classification; the list flow + verbs reach the
 /// `Ready`/`Empty`/`Working`/`Result` states):
 ///   - agent not reachable                         -> AgentUnavailable
-///   - no card in the bound reader                 -> NoCard
+///   - the reader it was opened for is not there   -> ReaderMissing
+///   - no reader named and several hold a card     -> ChooseReader
+///   - no card in the bound reader, or anywhere    -> NoCard
 ///   - card present, no `Cap::PinManagement` bit   -> NotManageable
 ///   - card present AND manageable                 -> Loading (kicks off
 ///                                                    `listCredentials`)
@@ -60,6 +64,16 @@ class CredentialController : public QObject
     /// and the agent's prompts use (`LibreKDE::Readers::readerLabel()`), never
     /// the raw PC/SC name; empty when none is bound / resolvable.
     Q_PROPERTY(QString readerLabel READ readerLabel NOTIFY readerLabelChanged)
+    /// `NoCard` with a card in the reader (in any, when none is named) that the
+    /// agent is still recognising: a card IS there, so nobody is told to insert
+    /// one. The widget's rule and wording for the same moment.
+    Q_PROPERTY(bool cardDetected READ cardDetected NOTIFY cardDetectedChanged)
+    /// The readers holding a card the user may turn to while this window has
+    /// none to manage, each { "id", "label" }: in `ChooseReader`, in
+    /// `ReaderMissing`, and in `NoCard` when the reader was named. Picking one is
+    /// `bindReader(id)`, and makes it the window's reader. Empty in every other
+    /// state.
+    Q_PROPERTY(QVariantList readerChoices READ readerChoices NOTIFY readerChoicesChanged)
     /// The credential list the dashboard's `ListView` binds to. Created once with
     /// the controller and populated on each `ListCredentials` result, so the
     /// pointer is CONSTANT — only its rows change (via model reset).
@@ -102,8 +116,10 @@ public:
         Result,               ///< A verb finished; the result banner is shown.
         // Appended (NOT inserted) so the existing enumerators keep their wire-stable
         // values — the QML switches by NAME, but the ORDER discipline is preserved.
-        ReadFailed, ///< Manageable card whose credential list could not be
-                    ///< read (a non-Ok/cancelled read) — NOT an unsupported card.
+        ReadFailed,    ///< Manageable card whose credential list could not be
+                       ///< read (a non-Ok/cancelled read) — NOT an unsupported card.
+        ReaderMissing, ///< The reader the window was opened for is not there.
+        ChooseReader,  ///< No reader was named and more than one holds a card.
     };
     Q_ENUM(State)
 
@@ -126,6 +142,14 @@ public:
     [[nodiscard]] QString readerLabel() const
     {
         return m_readerLabel;
+    }
+    [[nodiscard]] bool cardDetected() const
+    {
+        return m_cardDetected;
+    }
+    [[nodiscard]] QVariantList readerChoices() const
+    {
+        return m_readerChoices;
     }
     [[nodiscard]] CredentialModel* credentials() const noexcept
     {
@@ -153,12 +177,14 @@ public:
     /// @brief Bind (or re-target) to a reader by its opaque agent-side id (the
     ///        `--reader` argument the plasmoid passes). Re-classifies the bound
     ///        reader's card; a re-bind of the same id still refreshes (a
-    ///        second launch may re-target after the card was swapped).
+    ///        second launch may re-target after the card was swapped). The
+    ///        window then manages this reader only: when it is missing or empty,
+    ///        no other card is taken instead. Also how the user's pick among
+    ///        `readerChoices` is made.
     Q_INVOKABLE void bindReader(const QString& readerId);
     /// @brief Re-resolve the bound reader's card from the client and re-classify.
-    ///        A missing/stale binding falls back to `firstReaderWithCard()`
-    ///        before resting on NoCard; the explicit binding stays
-    ///        sticky and wins again once it resolves.
+    ///        With no reader named, the only card on the desk is managed, and
+    ///        several are left to the user (`ChooseReader`).
     Q_INVOKABLE void refresh();
     /// @brief Cancel the in-flight credential-list fetch or the running PIN
     ///        verb. No-op when nothing is in flight.
@@ -211,6 +237,8 @@ public:
 Q_SIGNALS:
     void stateChanged();
     void readerLabelChanged();
+    void readerChoicesChanged();
+    void cardDetectedChanged();
     void resultChanged();
     void removalNoticeChanged();
     void agentStartingChanged();
@@ -221,6 +249,19 @@ Q_SIGNALS:
 
 private:
     void wireClient();
+    /// The reader the window was opened for or the user picked, or null when it
+    /// is not there.
+    LibreSCRS::AgentClient::AgentReader* namedReader();
+    /// With no reader named: the reader already managed while it keeps its card,
+    /// else the one holding the only card on the desk. Null otherwise, with
+    /// @p several set when there is a choice to make.
+    LibreSCRS::AgentClient::AgentReader* onlyReaderWithCard(bool& several) const;
+    /// Rest on @p state with no reader and no card bound.
+    void unbind(State state);
+    /// Recompute `readerChoices`: every reader holding a card when @p offer,
+    /// else none.
+    void setReaderChoices(bool offer);
+    void setCardDetected(bool detected);
     /// Track the bound card + its capability-change signal (re-classify on change).
     void bindCard(LibreSCRS::AgentClient::AgentCard* card);
     /// Classify the currently bound card into a State.
@@ -319,12 +360,17 @@ private:
     QPointer<LibreSCRS::AgentClient::AgentOperation> m_mutationOp;
     /// The dashboard's model; owned by (parented to) this controller.
     CredentialModel* m_model = nullptr;
-    QString m_readerId;    ///< Bound reader id ("" = none bound).
+    QString m_readerId;   ///< Named reader's id ("" = none named).
+    QString m_readerName; ///< Its raw name, once known (see namedReader()).
+    /// The agent went away before m_readerId named a reader; it never will.
+    bool m_readerNumberVoid = false;
     QString m_readerLabel; ///< Label of the bound reader (shown, never a key).
-    /// Id of the reader the binding last RESOLVED to (explicit target or
-    /// fallback; "" = none). Lets bindReader() recognize an explicit re-bind
-    /// of the reader already being managed, which must never abandon a running
-    /// verb the way a genuine re-target does.
+    QVariantList m_readerChoices;
+    bool m_cardDetected = false;
+    /// Id of the reader the binding last RESOLVED to (named, or found as the
+    /// only one with a card; "" = none). Lets bindReader() recognize an
+    /// explicit re-bind of the reader already being managed, which must never
+    /// abandon a running verb the way a genuine re-target does.
     QString m_resolvedReaderId;
     QString m_resultMessage;      ///< Last verb's banner text ("" = none).
     bool m_resultIsError = false; ///< Last verb's result is an error banner.

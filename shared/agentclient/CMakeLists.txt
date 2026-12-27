@@ -16,6 +16,8 @@
 # Deliberately LibreMiddleware-free, as before: this links no card core.
 
 add_library(librekde-agentclient STATIC
+    CertificateText.h
+    CertificateText.cpp
     ErrorText.h
     ErrorText.cpp
     CredentialText.h
@@ -30,10 +32,11 @@ add_library(librekde-agentclient STATIC
     Cards.cpp
 )
 target_include_directories(librekde-agentclient PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# LibreAgent::ClientQt is PUBLIC because all three public headers here name that
+# LibreAgent::ClientQt is PUBLIC because the public headers here name that
 # library's types in their own signatures: ErrorText takes its ErrorCode and
-# CallError, CredentialText its credential vocabulary, IdentityRows its
-# IdentityRow. A consumer of these headers therefore needs its headers too.
+# CallError, CredentialText its credential vocabulary, CertificateText its
+# CertificateInfo, IdentityRows its IdentityRow. A consumer of these headers
+# therefore needs its headers too.
 #
 # Those types are consumed rather than mirrored. A hand-kept copy of a wire
 # contract has to be diffed against the contract by a human on every change, and

@@ -3,7 +3,8 @@
 
 #include "SmartCardHandler.h"
 
-#include "Cards.h" // LibreKDE::Cards::hasCapability
+#include "Cards.h"           // LibreKDE::Cards::hasCapability
+#include "CertificateText.h" // LibreKDE::certificateRow
 #include "DisplayText.h"
 #include "ErrorText.h"
 #include "IdentityRows.h" // LibreKDE::localizedFieldLabel
@@ -37,6 +38,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QStandardPaths>
 #include <QUrl>
@@ -271,14 +273,37 @@ Client::AgentReader* SmartCardHandler::pickActiveReader()
         }
         return nullptr;
     }
-    // Auto mode: honour a transient master-detail pick while it still holds a
-    // card; otherwise the deterministic first (mirrors firstReaderWithCard).
+    // Auto mode: a card coming or going must not take away the question the user
+    // is looking at, or the reader it is about to come up on.
+    if (!m_userIsSelecting) {
+        if (Client::AgentReader* held = readerHeldByQuestion(m_readerName)) {
+            return held;
+        }
+    }
+    // Then a transient master-detail pick while it still holds a card, a reader
+    // left waiting for an answer, and the deterministic first (mirrors
+    // firstReaderWithCard).
     if (!m_selectedReaderName.isEmpty()) {
         if (Client::AgentReader* selected = readerWithCardByName(*m_client, m_selectedReaderName)) {
             return selected;
         }
     }
+    for (const QString& name : std::as_const(m_readersWithCards)) {
+        if (Client::AgentReader* held = readerHeldByQuestion(name)) {
+            return held;
+        }
+    }
     return Readers::firstReaderWithCard(*m_client);
+}
+
+Client::AgentReader* SmartCardHandler::readerHeldByQuestion(const QString& name) const
+{
+    const auto it = m_signStates.constFind(name);
+    if (it == m_signStates.constEnd() || it->job == nullptr || it->certificateSettled) {
+        return nullptr;
+    }
+    Client::AgentReader* reader = readerWithCardByName(*m_client, name);
+    return reader != nullptr && Readers::resolvedCard(*reader) == it->card ? reader : nullptr;
 }
 
 bool SmartCardHandler::computeCardDetected() const
@@ -346,10 +371,13 @@ void SmartCardHandler::selectReader(const QString& friendlyName)
     if (!m_boundReaderName.isEmpty()) {
         return;
     }
-    if (m_selectedReaderName == friendlyName) {
+    // Compared with what is shown too: an earlier pick may have lost its card
+    // and with it the display, and picking it again must bring it back.
+    if (m_selectedReaderName == friendlyName && m_readerName == friendlyName) {
         return;
     }
     m_selectedReaderName = friendlyName;
+    const QScopedValueRollback selecting(m_userIsSelecting, true);
     refresh();
 }
 
@@ -573,6 +601,43 @@ QVariantMap SmartCardHandler::signResult() const
     return out;
 }
 
+QVariantList SmartCardHandler::signQuestion() const
+{
+    const ReaderSignState* entry = activeSignState();
+    return entry != nullptr ? entry->question : QVariantList();
+}
+
+void SmartCardHandler::answerSignQuestion(const QString& certId)
+{
+    if (signQuestion().isEmpty()) {
+        return;
+    }
+    ReaderSignState& entry = m_signStates[m_readerName];
+    for (const QVariant& row : std::as_const(entry.question)) {
+        const QVariantMap cert = row.toMap();
+        if (cert.value(QStringLiteral("certId")).toString() != certId) {
+            continue;
+        }
+        entry.certLabel = cert.value(QStringLiteral("name")).toString();
+        entry.question.clear();
+        entry.certificateSettled = true;
+        entry.job->chooseCertificate(certId);
+        publishSignSurfaces();
+        return;
+    }
+}
+
+void SmartCardHandler::cancelSignQuestion()
+{
+    if (signQuestion().isEmpty()) {
+        return;
+    }
+    // Ends the job here and now: its `failed` clears the question and records
+    // "cancelled", which has nothing to tell the user who pressed Cancel.
+    m_signStates[m_readerName].job->declineCertificateChoice();
+    dismissSignResult();
+}
+
 void SmartCardHandler::dismissSignResult()
 {
     const auto it = m_signStates.find(m_readerName);
@@ -604,33 +669,81 @@ void SmartCardHandler::publishSignSurfaces()
         m_publishedSignResult = result;
         Q_EMIT signResultChanged();
     }
+    const QVariantList question = signQuestion();
+    if (question != m_publishedSignQuestion) {
+        m_publishedSignQuestion = question;
+        Q_EMIT signQuestionChanged();
+    }
+    const QStringList awaiting = readersAwaitingAnswer();
+    if (awaiting != m_publishedReadersAwaitingAnswer) {
+        m_publishedReadersAwaitingAnswer = awaiting;
+        Q_EMIT readersAwaitingAnswerChanged();
+    }
+}
+
+QStringList SmartCardHandler::readersAwaitingAnswer() const
+{
+    QStringList out;
+    for (auto it = m_signStates.constBegin(); it != m_signStates.constEnd(); ++it) {
+        if (!it->question.isEmpty()) {
+            out << it.key();
+        }
+    }
+    out.sort();
+    return out;
+}
+
+void SmartCardHandler::setSignNotice(const QString& notice)
+{
+    if (notice != m_signNotice) {
+        m_signNotice = notice;
+        Q_EMIT signNoticeChanged();
+    }
+}
+
+void SmartCardHandler::dismissSignNotice()
+{
+    setSignNotice({});
+}
+
+void SmartCardHandler::beginFileChoice()
+{
+    setSignNotice({});
+    m_signTarget = SignTarget{m_readerName, m_card};
+    Q_EMIT fileChoiceRequested();
 }
 
 void SmartCardHandler::signFile(const QString& fileUrl)
 {
+    const SignTarget target = std::exchange(m_signTarget, std::nullopt).value_or(SignTarget{m_readerName, m_card});
     // Keyed by the reader, not by the widget: a second reader must be able to
     // start its own sign while this one runs (the agent raises one credential
     // prompt per operation and serialises per card, not per client).
-    const QString reader = m_readerName;
+    const QString reader = target.reader;
     if (m_signStates.value(reader).job != nullptr) {
         return; // this reader is already signing
+    }
+    // The client drops a card object with the card, so a card pulled and put
+    // back counts as gone too: what is in the reader now is not known to be it.
+    if (target.card == nullptr) {
+        setSignNotice(ki18nc("@info:status %1 is the card reader",
+                             "The card in %1 was removed or replaced while you were choosing the file. "
+                             "Nothing was signed.")
+                          .subs(readerDisplayName(reader))
+                          .toString());
+        return;
     }
     // The QML FileDialog hands us a file:// URL; accept a plain path too.
     const QUrl url(fileUrl);
     const QString inputPath = url.isLocalFile() ? url.toLocalFile() : fileUrl;
 
     setError({});
-    // ONE signing CORE (the shared librekde-signing SignJob) over the active card,
-    // but the plasmoid injects its OWN non-QtWidgets seams: a QML/Plasma popup must
-    // never raise a parentless top-level QWidget modal (QInputDialog/QMessageBox),
-    // which is un-idiomatic and asserts if plasmashell is a QGuiApplication (not a
-    // QApplication). The Purpose plugin keeps the QtWidgets SignSeams; here:
-    //  - cert chooser: SignJob auto-picks a lone signing cert, so this only fires
-    //    when a card carries several. The plasmoid signs with the first
-    //    (deterministic, matching its "obvious card" model); rich multi-cert
-    //    selection is a LibreCelik concern. Because that
-    //    pick is silent, the chooser records WHICH cert it picked so the
-    //    success message can say so (never a silent implicit choice).
+    // ONE signing CORE (the shared librekde-signing SignJob) over the active card.
+    // Its certificate question is answered from this widget's own popup, through
+    // `signQuestion`: a QML/Plasma popup must never raise a parentless top-level
+    // QWidget modal, which is un-idiomatic and asserts if plasmashell is a
+    // QGuiApplication (not a QApplication). The Purpose plugin asks with a
+    // QtWidgets dialog (SignSeams) instead.
     // MIME: the plasmoid has no share-time MIME (the input comes from a FileDialog),
     // so it passes an empty mimeType and SignJob sniffs via QMimeDatabase. For a
     // well-formed file this resolves to the same {format,packaging} the Purpose
@@ -639,25 +752,15 @@ void SmartCardHandler::signFile(const QString& fileUrl)
     // which the plasmoid cannot see. A null/non-PKI card is handled by SignJob
     // itself (it fails cleanly with its own diagnostic). The agent raises its own
     // PIN prompter.
-    LibreKDE::CertChooser pickFirstCert =
-        [this, reader](const QList<Client::CertificateInfo>& cands) -> std::optional<QString> {
-        if (cands.isEmpty()) {
-            return std::nullopt;
-        }
-        // Only reached for a MULTI-cert card (SignJob auto-picks a lone cert):
-        // remember the picked cert's display name for the success message.
-        const Client::CertificateInfo& picked = cands.first();
-        m_signStates[reader].certLabel = picked.subject.isEmpty() ? picked.id : picked.subject;
-        return std::optional<QString>(picked.id);
-    };
-
     // Parented to the handler, not the card: a sign the user started keeps
     // running across a chip switch (only the identity read is re-targeted).
-    auto* job = new LibreKDE::SignJob(m_card, inputPath, QString(), QString(), pickFirstCert, this);
+    auto* job = new LibreKDE::SignJob(target.card, inputPath, QString(), QString(), this);
     ReaderSignState& entry = m_signStates[reader];
     entry.job = job;
-    entry.card = m_card;
+    entry.card = target.card;
     entry.phase = static_cast<int>(Client::OperationPhase::Created); // reset for the new sign
+    entry.certificateSettled = false;
+    entry.question.clear();
     entry.certLabel.clear();
     // A new sign supersedes this reader's previous outcome, so the banner never
     // shows a stale success next to a running spinner.
@@ -675,6 +778,22 @@ void SmartCardHandler::signFile(const QString& fileUrl)
         it->phase = static_cast<int>(ph);
         publishSignSurfaces();
     });
+
+    connect(job, &LibreKDE::SignJob::certificateChoiceRequested, this,
+            [this, reader](const QList<Client::CertificateInfo>& candidates) {
+                QVariantList question;
+                question.reserve(candidates.size());
+                for (const Client::CertificateInfo& cert : candidates) {
+                    const LibreKDE::CertificateRow row = LibreKDE::certificateRow(cert);
+                    question.append(QVariantMap{{QStringLiteral("certId"), cert.id},
+                                                {QStringLiteral("name"), row.name},
+                                                {QStringLiteral("purpose"), row.purpose},
+                                                {QStringLiteral("issuer"), row.issuer},
+                                                {QStringLiteral("validUntil"), row.validUntil}});
+                }
+                m_signStates[reader].question = question;
+                publishSignSurfaces();
+            });
 
     connect(job, &LibreKDE::SignJob::succeeded, this, [this, reader, job](const QString& outputPath) {
         ReaderSignState& done = m_signStates[reader];
@@ -695,6 +814,8 @@ void SmartCardHandler::signFile(const QString& fileUrl)
         // on another reader's failed-card page.
         ReaderSignState& done = m_signStates[reader];
         done.job = nullptr;
+        // The card can go while its question is open.
+        done.question.clear();
         done.outcome = SignOutcome::Failed;
         done.outputPath.clear();
         done.level.clear();
@@ -703,6 +824,9 @@ void SmartCardHandler::signFile(const QString& fileUrl)
         job->deleteLater();
     });
     job->start();
+    if (reader != m_readerName) {
+        refresh(); // in Auto the display follows the sign, unless the user turned elsewhere
+    }
 }
 
 void SmartCardHandler::onOperationFinished()

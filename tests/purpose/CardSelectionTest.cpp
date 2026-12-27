@@ -129,6 +129,66 @@ TEST(CardSelection, ASecondIncapableCardDoesNotMakeItAmbiguous)
     EXPECT_EQ(chooser.calls, 0);
 }
 
+// One card is ready and another is still being recognised. Which of them signs
+// must not depend on which was read first, so the user is asked at once — the
+// question does not wait for the other card, which is shown but not yet an
+// answer.
+TEST(CardSelection, ACardStillBeingRecognisedMakesItAQuestion)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = makeClient(h);
+    ASSERT_TRUE(waitFor([&]() { return client->readers().size() == 1; }));
+    h.emitReaderArrivesEmpty();
+    ASSERT_TRUE(waitFor([&]() { return client->readers().size() == 2; }));
+    h.emitArrivedReaderHasCard(); // seated, and nothing known about it yet
+    ASSERT_TRUE(waitFor([&]() { return client->readers().at(1)->hasCard(); }));
+    ASSERT_EQ(client->readers().at(1)->card(), nullptr);
+
+    RecordingChooser chooser;
+    const SigningCardSelection selection = chooseSigningCard(*client, chooser.seam());
+    ASSERT_EQ(chooser.calls, 1);
+    ASSERT_EQ(chooser.lastCandidates.size(), 2);
+    EXPECT_FALSE(chooser.lastCandidates.at(0).recognising);
+    EXPECT_TRUE(chooser.lastCandidates.at(1).recognising);
+    EXPECT_EQ(chooser.lastCandidates.at(1).readerName, QStringLiteral("Fake2"));
+    EXPECT_EQ(selection.card, client->readers().at(0)->card());
+
+    EXPECT_TRUE(chooseSigningCard(*client, {}).cancelled) << "with no way to ask, nothing is picked";
+
+    chooser.pick = 1;
+    EXPECT_EQ(chooseSigningCard(*client, chooser.seam()).card, nullptr);
+}
+
+// The other order: the first reader's card is the one still being recognised,
+// here with its card object already announced.
+TEST(CardSelection, TheReadyCardIsNotTakenOverAnEarlierOneStillBeingRecognised)
+{
+    FakeAgent::Config cfg;
+    cfg.capabilities = Client::Cap::Pki;
+    cfg.resolution = QStringLiteral("resolving");
+    Harness h(cfg, BusNames::UniqueAndWellKnown);
+
+    auto client = makeClient(h);
+    ASSERT_TRUE(waitFor([&]() { return client->readers().size() == 1; }));
+
+    RecordingChooser chooser;
+    EXPECT_EQ(chooseSigningCard(*client, chooser.seam()).card, nullptr);
+    EXPECT_EQ(chooser.calls, 0) << "no card is ready, so there is nothing to choose";
+
+    addSecondReaderWithCard(h, *client, Client::Cap::Pki);
+    ASSERT_FALSE(client->readers().at(1)->card()->isResolving());
+    chooser.pick = -1;
+    EXPECT_TRUE(chooseSigningCard(*client, chooser.seam()).cancelled);
+    ASSERT_EQ(chooser.lastCandidates.size(), 2);
+    EXPECT_EQ(chooser.lastCandidates.at(0).readerName, QStringLiteral("Fake2"));
+    EXPECT_FALSE(chooser.lastCandidates.at(0).recognising);
+    EXPECT_EQ(chooser.lastCandidates.at(1).readerName, QStringLiteral("Fake"));
+    EXPECT_TRUE(chooser.lastCandidates.at(1).recognising) << "what can be chosen comes first";
+}
+
 // TWO candidates: the user is asked, and the card they name is the one that
 // comes back — NOT the first one, which is what an auto-select would return.
 TEST(CardSelection, TwoSigningCardsRaiseTheChooserAndHonourTheChoice)

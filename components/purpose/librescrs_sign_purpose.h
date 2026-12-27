@@ -31,9 +31,9 @@ namespace LibreKDE::Purpose {
 /// Purpose hands the job its inputs through `data()` (a `QJsonObject`): `urls`
 /// (a single-element array — the file to sign) and `mimeType`. The job resolves
 /// a signing-capable card from `AgentClient` — silently when the desk holds at
-/// most one, through the card chooser when it genuinely holds more — then wires
-/// the KF6 cert-chooser and overwrite-confirm dialogs into a
-/// `LibreKDE::SignJob`, runs it, and reports the output path through
+/// most one, through the card chooser when it genuinely holds more — then runs a
+/// `LibreKDE::SignJob` whose certificate question is answered from a dialog
+/// (`askForCertificateInDialog`), and reports the output path through
 /// `setOutput` + `emitResult` (or `setError`).
 class SignPurposeJob : public ::Purpose::Job
 {

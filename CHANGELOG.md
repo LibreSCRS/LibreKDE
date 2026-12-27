@@ -12,6 +12,16 @@ every entry below describes a change to what you get by building from source.
 
 ### Added
 
+- **Every place that asks for a certificate describes it.** The widget and the
+  "Sign with LibreSCRS Smart Card" share action list each certificate with its name, what
+  it is for (qualified electronic signature, signature or authentication), who
+  issued it and until when it is valid, so two certificates in the same name can
+  be told apart.
+
+- **The card browser says whether a certificate is qualified.** "Qualified" in a
+  certificate's `info.txt` reads yes or no as the agent reports it, and
+  "unknown" only with an agent that does not say.
+
 - **Each card key that still awaits activation gets its own button.** The PIN
   dashboard reads the card's keys once per card and offers "Activate key
   “<label>”" on the PIN that guards each key the agent can activate; a PIN
@@ -95,12 +105,37 @@ every entry below describes a change to what you get by building from source.
 
 ### Changed
 
+- **The widget asks which certificate to sign with.** On a card with several
+  signing certificates it used to sign with the first one and name it
+  afterwards. It now asks in its own popup, with a way to cancel; a card with
+  one signing certificate is signed with straight away, as before. The popup
+  stays with the reader that is asking when another card is inserted, and a
+  reader you turned away from while it was asking is marked on its button.
+
+- **The widget signs with the card that was shown when you pressed "Sign a
+  file…".** A card that is removed or replaced while the file is being chosen
+  ends the signing with a message; no other card signs in its place. The file
+  dialog stays open when another card is inserted or one of several is removed.
+
+- **The share action's certificate and card questions suggest nothing.** No row
+  is chosen beforehand, and OK stays disabled until one is. A second card that
+  is still being recognised raises the card question too, instead of leaving the
+  signature to the card that was read first.
+
+- **The credentials window never turns to another card by itself.** Opened for a
+  reader that is missing or empty, it says so and offers the readers that hold a
+  card, instead of managing the first card it finds. Opened for no reader in
+  particular, it manages the only card there is and asks when there are several.
+  It knows the reader by name, so a restarted card agent does not move it to
+  another one.
+
 - **A card the agent is still reading says "Detecting a card…".** The agent
   now announces a card as soon as it is inserted and finishes resolving it
   afterwards. Until it has, the widget shows the seated card it is detecting
   — never "unknown card" or an error — and gives it no chip in the multi-card
-  list; the credentials window waits on its card-less state and never calls
-  the card "not manageable"; `ls card:/` waits for the card, up to the usual
+  list; the credentials window says the same and never asks for a card that is
+  there or calls it "not manageable"; the share action says it too, and to try
+  again in a moment; `ls card:/` waits for the card, up to the usual
   stall bound, and leaves out one still not finished. Each judges the card
   once, when the agent finishes it.
 

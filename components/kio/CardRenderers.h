@@ -76,7 +76,8 @@ struct RenderLabels
 /// certificates too (TLS client, challenge-response) — so first-bit-wins named
 /// every eID authentication certificate "Digital Signature". `nonRepudiation`
 /// therefore wins when present; `digitalSignature` without it is
-/// authentication; anything else falls back to its KeyUsage bit name.
+/// authentication (`LibreKDE::certificatePurpose()`, the rule every surface
+/// shares); anything else falls back to its KeyUsage bit name.
 [[nodiscard]] QString primaryPurpose(quint32 keyUsageBits, const RenderLabels& labels = defaultRenderLabels());
 
 /// @brief Render the demographic identity field list as a human-readable text.
@@ -85,7 +86,8 @@ struct RenderLabels
 /// @brief Render a certificate's metadata as `info.txt`: subject/issuer/
 ///        validity, Purpose (from keyUsage), EKU, signingCapable, Key on card
 ///        (only for a certificate whose public key is not the card's own),
-///        Trust (not yet evaluated), Qualified (unknown until the agent signal).
+///        Trust (not yet evaluated), Qualified for electronic signatures (yes,
+///        no, or unknown when the agent does not say).
 ///
 /// `info.txt` is a file users diff and script against, so every value it prints
 /// is formatted locale-independently — including the validity date, which

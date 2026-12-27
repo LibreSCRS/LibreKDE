@@ -13,6 +13,13 @@ target_compile_features(ErrorTextTest PRIVATE cxx_std_23)
 libreagent_gtest_discover_tests(ErrorTextTest
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANGUAGE=en")
 
+# Pure (no D-Bus) test — how a certificate reads where the user has to choose one.
+add_executable(CertificateTextTest CertificateTextTest.cpp)
+target_link_libraries(CertificateTextTest PRIVATE GTest::gtest_main librekde-agentclient KF6::I18n)
+target_compile_features(CertificateTextTest PRIVATE cxx_std_23)
+libreagent_gtest_discover_tests(CertificateTextTest
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANGUAGE=en")
+
 # Total-coverage guard: walks every CredentialOutcome value and demands a
 # deliberate copy decision per outcome (localized message, or the neutral
 # empty return for Ok/UserCancelled). Compiled with -Werror=switch so

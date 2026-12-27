@@ -50,11 +50,11 @@ CredentialController::CredentialController(std::shared_ptr<Client::AgentClient> 
     // Defer the FIRST classify to the event loop: the launcher applies the
     // explicit --reader target via bindReader() only AFTER construction (the
     // QML engine builds this object during load; main() binds afterwards, still
-    // before exec()). A synchronous first refresh would let the first-reader-
-    // with-card fallback probe the first-by-path card in that window — on a multi-reader
-    // machine a wrong-card ListCredentials whose CAN prompt this window could
-    // never dismiss. Deferred, an explicit bind always lands first and wins; a
-    // no-arg launch still reaches the fallback on the first loop turn.
+    // before exec()). A synchronous first refresh would take the window for one
+    // with no reader named and read the only card on the desk — possibly not
+    // the target's, with a CAN prompt this window could never dismiss.
+    // Deferred, an explicit bind always lands first; a no-arg launch resolves
+    // on the first loop turn.
     QMetaObject::invokeMethod(this, &CredentialController::refresh, Qt::QueuedConnection);
 }
 
@@ -90,25 +90,26 @@ void CredentialController::bindReader(const QString& readerId)
     // An explicit re-bind that targets a DIFFERENT reader than the one the
     // binding currently resolves to is user intent to abandon the in-flight
     // verb: detach it here so refresh()'s mutation guard no longer defers the
-    // re-target. A re-bind of the reader ALREADY being managed (same id, or
-    // the explicit form of the current fallback) keeps the running verb — a
-    // second launch must never cancel the user's own PIN change on that card.
+    // re-target. A re-bind of the reader ALREADY being managed (same id, or the
+    // one the window found by itself) keeps the running verb — a second launch
+    // must never cancel the user's own PIN change on that card.
     if (m_mutationOp != nullptr && readerId != m_resolvedReaderId) {
         detachMutation();
-        // The detach abandons the verb's mandatory post-mutation re-list — and
-        // when the new id is stale/unresolvable, refresh()'s fallback can
-        // re-resolve to the SAME card: bindCard() then short-circuits (no
-        // resetListState) and startListCredentials() early-returns on the
-        // settled latch, so NO transition would ever fire — the window would
-        // strand in Working with a focus-trapped scrim and a dead Cancel.
-        // Clearing the list state HERE forces re-classification past the latch
-        // on every re-target; the re-fetch is correct regardless, since the
-        // aborted mutation may have reached the card and invalidated the
-        // agent's listing cache. Only this EXPLICIT user re-bind detaches —
-        // registry events stay deferred by refresh()'s mutation guard.
+        // The detach abandons the verb's mandatory post-mutation re-list, and the
+        // aborted mutation may have reached the card and invalidated the agent's
+        // listing cache. Clearing the list state HERE keeps the settled latch
+        // from holding the window in Working — a focus-trapped scrim with a dead
+        // Cancel — should the new target resolve to the very same card. Only
+        // this EXPLICIT user re-bind detaches — registry events stay deferred by
+        // refresh()'s mutation guard.
         resetListState();
     }
     m_readerId = readerId;
+    // What is meant is the reader the number stands for NOW; kept by name, since
+    // an agent restarted at any later moment numbers the readers anew.
+    const Client::AgentReader* reader = m_client ? m_client->reader(readerId) : nullptr;
+    m_readerName = reader != nullptr ? reader->name() : QString();
+    m_readerNumberVoid = false;
     refresh();
 }
 
@@ -141,47 +142,112 @@ void CredentialController::startAgent()
     m_client->requestAgentStartLater();
 }
 
+Client::AgentReader* CredentialController::namedReader()
+{
+    // The agent numbers readers anew when it restarts, so after that the id may
+    // belong to another reader. The raw name decides; an id that named no reader
+    // while its agent was there names none afterwards.
+    if (m_readerNumberVoid) {
+        return nullptr;
+    }
+    Client::AgentReader* reader = m_client->reader(m_readerId);
+    if (reader != nullptr && m_readerName.isEmpty()) {
+        m_readerName = reader->name(); // it arrived after the binding
+    }
+    if (m_readerName.isEmpty() || (reader != nullptr && reader->name() == m_readerName)) {
+        return reader;
+    }
+    for (Client::AgentReader* candidate : m_client->readers()) {
+        if (candidate->name() == m_readerName) {
+            m_readerId = candidate->id();
+            return candidate;
+        }
+    }
+    return nullptr;
+}
+
+Client::AgentReader* CredentialController::onlyReaderWithCard(bool& several) const
+{
+    several = false;
+    // The card already managed stays managed: another one arriving is no reason
+    // to put a question in front of the user in the middle of their work.
+    if (Client::AgentReader* current = m_client->reader(m_resolvedReaderId);
+        current != nullptr && m_card != nullptr && Readers::resolvedCard(*current) == m_card) {
+        return current;
+    }
+    const Cards::CardsPresent cards = Cards::cardsPresent(*m_client);
+    several = cards.isChoice();
+    const Client::AgentCard* only = cards.only();
+    return only != nullptr ? m_client->reader(only->readerId()) : nullptr;
+}
+
+void CredentialController::unbind(State state)
+{
+    m_resolvedReaderId.clear();
+    bindCard(nullptr);
+    m_model->setRecords({});
+    setReaderLabel({});
+    setReaderChoices(state != State::AgentUnavailable);
+    setCardDetected(state == State::NoCard && !Cards::cardsPresent(*m_client).recognising.isEmpty());
+    transitionTo(state);
+}
+
+void CredentialController::setReaderChoices(bool offer)
+{
+    QVariantList choices;
+    if (offer) {
+        for (Client::AgentReader* reader : m_client->readers()) {
+            if (Readers::resolvedCard(*reader) != nullptr) {
+                choices.append(QVariantMap{{QStringLiteral("id"), reader->id()},
+                                           {QStringLiteral("label"), Readers::readerLabel(*reader)}});
+            }
+        }
+    }
+    if (choices != m_readerChoices) {
+        m_readerChoices = choices;
+        Q_EMIT readerChoicesChanged();
+    }
+}
+
+void CredentialController::setCardDetected(bool detected)
+{
+    if (detected != m_cardDetected) {
+        m_cardDetected = detected;
+        Q_EMIT cardDetectedChanged();
+    }
+}
+
 void CredentialController::refresh()
 {
     // Availability first: an unreachable agent is a client-level state, not a
     // NoCard. isAvailable() is a cached, non-blocking flag.
     if (!m_client || !m_client->isAvailable()) {
-        m_resolvedReaderId.clear();
-        bindCard(nullptr);
-        setReaderLabel({});
-        transitionTo(State::AgentUnavailable);
+        m_readerNumberVoid = !m_readerId.isEmpty() && m_readerName.isEmpty();
+        unbind(State::AgentUnavailable);
         return;
     }
 
     // A live mutation PINS the current binding: a registry event must not
-    // re-resolve/re-target it mid-verb. With a fallback binding, a card
-    // inserted in another reader (or a stale bound reader reappearing) would
-    // re-target bindCard(), whose detachMutation() silently cancels the user's
-    // in-flight PIN change and dismisses the secure prompt. Deferring is safe:
-    // the client's death/removal sweeps terminalize the op FIRST (clearing
-    // m_mutationOp in onMutationDone), so the registry event that follows a
-    // genuine card loss re-resolves normally, and everything else is covered by
-    // the mandatory post-mutation re-list / the next registry event. An
-    // explicit re-target detaches in bindReader() before reaching this guard.
+    // re-resolve/re-target it mid-verb: re-targeting bindCard() would, through
+    // detachMutation(), silently cancel the user's in-flight PIN change and
+    // dismiss the secure prompt. Deferring is safe: the client's death/removal
+    // sweeps terminalize the op FIRST (clearing m_mutationOp in
+    // onMutationDone), so the registry event that follows a genuine card loss
+    // re-resolves normally, and everything else is covered by the mandatory
+    // post-mutation re-list / the next registry event. An explicit re-target
+    // detaches in bindReader() before reaching this guard.
     if (m_mutationOp != nullptr) {
         return;
     }
 
-    Client::AgentReader* reader = m_readerId.isEmpty() ? nullptr : m_client->reader(m_readerId);
+    // A named reader is the only one this window manages. When it is not there
+    // the window says so and lets the user turn to another; falling back by
+    // itself would aim a PIN change at a card the user did not mean.
+    bool several = false;
+    const bool named = !m_readerId.isEmpty();
+    Client::AgentReader* reader = named ? namedReader() : onlyReaderWithCard(several);
     if (reader == nullptr) {
-        // A missing or stale --reader falls back to the first reader holding
-        // a resolved card, so the window manages the obvious card instead of
-        // dead-ending on NoCard. The explicit binding stays sticky (m_readerId
-        // is untouched): should the bound reader (re)appear, it wins again on
-        // the next registry event.
-        reader = Readers::firstReaderWithCard(*m_client);
-    }
-    if (reader == nullptr) {
-        // Unbound with no fallback target: no card to manage anywhere.
-        m_resolvedReaderId.clear();
-        bindCard(nullptr);
-        setReaderLabel({});
-        transitionTo(State::NoCard);
+        unbind(named ? State::ReaderMissing : several ? State::ChooseReader : State::NoCard);
         return;
     }
 
@@ -194,6 +260,10 @@ void CredentialController::refresh()
     // not judged yet, so the window rests on NoCard (never NotManageable) until
     // the end of the resolution reaches it as cardChanged and refreshes.
     bindCard(Readers::resolvedCard(*reader));
+    // Not while the reader's own card is being recognised: it is about to be
+    // managed.
+    setReaderChoices(m_card == nullptr && !reader->hasCard());
+    setCardDetected(m_card == nullptr && reader->hasCard());
     classify();
 }
 
@@ -220,9 +290,8 @@ void CredentialController::classify()
     // and on a pre-read-gated card (CAN) the listing itself raises the CAN
     // prompt. Accepted, with the reason on record: this window IS the
     // credential manager — opening it is the request for its content, unlike
-    // an identity viewer firing side verbs — and the ctor defers the first
-    // refresh so an explicit --reader binding always lands before the
-    // first-reader-with-card fallback can aim the prompt at the wrong card.
+    // an identity viewer firing side verbs — and only for the reader it was
+    // opened for, the user's pick, or the only card on the desk.
     // If the prompt-on-open ever needs to go, the gate belongs HERE, keyed on
     // the card's pre-read method, with an explicit "load" affordance in the
     // window.

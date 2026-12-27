@@ -20,7 +20,7 @@
 
 namespace Client = LibreSCRS::AgentClient;
 using namespace LibreSCRS::AgentClient::Fakes;
-using LibreKDE::Cards::cardsWithCapability;
+using LibreKDE::Cards::cardsPresent;
 using LibreKDE::Cards::hasCapability;
 
 namespace {
@@ -55,7 +55,7 @@ void addSecondReaderWithCard(Harness& h, Client::AgentClient& client, unsigned c
 TEST(Cards, NoCandidatesWithoutAnAgent)
 {
     auto client = std::make_unique<Client::AgentClient>();
-    EXPECT_TRUE(cardsWithCapability(*client, Client::Cap::Pki).isEmpty());
+    EXPECT_TRUE(cardsPresent(*client, Client::Cap::Pki).ready.isEmpty());
     EXPECT_TRUE(client->readers().isEmpty());
 }
 
@@ -68,7 +68,7 @@ TEST(Cards, NoCandidatesWhenNoReaderHoldsACard)
 
     auto client = makeClient(h);
     ASSERT_TRUE(waitFor([&]() { return !client->readers().isEmpty(); }));
-    EXPECT_TRUE(cardsWithCapability(*client, Client::Cap::Pki).isEmpty());
+    EXPECT_TRUE(cardsPresent(*client, Client::Cap::Pki).ready.isEmpty());
 }
 
 // A card is present but advertises a DIFFERENT capability. This is a capability
@@ -86,7 +86,7 @@ TEST(Cards, NoCandidatesWhenNoCardAdvertisesTheCapability)
 
     EXPECT_TRUE(hasCapability(*card, Client::Cap::IdentityData));
     EXPECT_FALSE(hasCapability(*card, Client::Cap::Pki));
-    EXPECT_TRUE(cardsWithCapability(*client, Client::Cap::Pki).isEmpty());
+    EXPECT_TRUE(cardsPresent(*client, Client::Cap::Pki).ready.isEmpty());
 }
 
 // Two cards present, only the SECOND capable: the walk passes over the first
@@ -101,7 +101,7 @@ TEST(Cards, IncapableCardIsNotACandidate)
     ASSERT_TRUE(waitFor([&]() { return client->readers().size() == 1; }));
     addSecondReaderWithCard(h, *client, Client::Cap::Pki);
 
-    const QList<Client::AgentCard*> pki = cardsWithCapability(*client, Client::Cap::Pki);
+    const QList<Client::AgentCard*> pki = cardsPresent(*client, Client::Cap::Pki).ready;
     ASSERT_EQ(pki.size(), 1);
     EXPECT_EQ(pki.at(0), client->readers().at(1)->card());
     EXPECT_NE(pki.at(0), client->readers().at(0)->card()) << "the identity-only card must not be a candidate";
@@ -119,7 +119,7 @@ TEST(Cards, TwoCapableCardsAreBothCandidatesInReaderOrder)
     ASSERT_TRUE(waitFor([&]() { return client->readers().size() == 1; }));
     addSecondReaderWithCard(h, *client, Client::Cap::Pki);
 
-    const QList<Client::AgentCard*> pki = cardsWithCapability(*client, Client::Cap::Pki);
+    const QList<Client::AgentCard*> pki = cardsPresent(*client, Client::Cap::Pki).ready;
     ASSERT_EQ(pki.size(), 2);
     EXPECT_EQ(pki.at(0), client->readers().at(0)->card());
     EXPECT_EQ(pki.at(1), client->readers().at(1)->card());
@@ -147,5 +147,5 @@ TEST(Cards, UnnamedCapabilityBitSurvivesTheTokenRoundTrip)
 
     EXPECT_TRUE(hasCapability(*card, kUnnamedBit));
     EXPECT_TRUE(hasCapability(*card, Client::Cap::Pki));
-    EXPECT_EQ(cardsWithCapability(*client, kUnnamedBit), QList<Client::AgentCard*>{card});
+    EXPECT_EQ(cardsPresent(*client, kUnnamedBit).ready, QList<Client::AgentCard*>{card});
 }

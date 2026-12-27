@@ -14,19 +14,21 @@ bool hasCapability(const LibreSCRS::AgentClient::AgentCard& card, std::uint32_t 
     return LibreSCRS::AgentClient::has(LibreSCRS::AgentClient::capabilityBits(card.capabilities()), cap);
 }
 
-QList<LibreSCRS::AgentClient::AgentCard*> cardsWithCapability(LibreSCRS::AgentClient::AgentClient& client,
-                                                              std::uint32_t cap)
+CardsPresent cardsPresent(LibreSCRS::AgentClient::AgentClient& client, std::optional<std::uint32_t> cap)
 {
-    QList<LibreSCRS::AgentClient::AgentCard*> out;
+    CardsPresent out;
     for (LibreSCRS::AgentClient::AgentReader* reader : client.readers()) {
         if (reader == nullptr) {
             continue;
         }
-        // A card still being resolved has no capabilities yet; it is left out
+        // A card still being resolved has no capabilities yet; it is told apart
         // by rule, not because its empty set happens to match nothing.
-        LibreSCRS::AgentClient::AgentCard* card = Readers::resolvedCard(*reader);
-        if (card != nullptr && hasCapability(*card, cap)) {
-            out << card;
+        if (LibreSCRS::AgentClient::AgentCard* card = Readers::resolvedCard(*reader)) {
+            if (!cap.has_value() || hasCapability(*card, *cap)) {
+                out.ready << card;
+            }
+        } else if (reader->hasCard()) {
+            out.recognising << reader;
         }
     }
     return out;

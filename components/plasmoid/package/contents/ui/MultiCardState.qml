@@ -8,7 +8,7 @@ import org.librescrs.smartcard
 
 // Auto-mode master-detail: one chip per reader currently holding a
 // card selects which card the detail below reflects. Shown only for >=2 cards;
-// a single card collapses to CardDetail directly (decided in main.qml).
+// a single card collapses to CardDetail directly (decided in CardView.qml).
 ColumnLayout {
     id: multiRoot
 
@@ -36,7 +36,13 @@ ColumnLayout {
             model: multiRoot.smartCard.readersWithCards
             delegate: PlasmaComponents.Button {
                 id: readerChip
+                objectName: "readerChip"
                 required property string modelData
+                // Its sign waits for the user to say which certificate, and the
+                // question is on that reader's page, not on the one shown.
+                readonly property bool waiting: !checked && multiRoot.smartCard.readersAwaitingAnswer.includes(modelData)
+                readonly property string waitingText: waiting
+                    ? i18nc("@info:tooltip on a card reader's button", "Waiting for you to choose a certificate") : ""
                 Layout.fillWidth: true
                 // The agent's label (model + contact/contactless). plainDisplay:
                 // the label is still hardware/agent-derived and the PC3 button
@@ -49,11 +55,13 @@ ColumnLayout {
                     return multiRoot.smartCard.plainDisplay(multiRoot.smartCard.readerDisplayName(modelData));
                 }
                 // Breeze ships no smartcard-named icon; auth-sim is the stock
-                // chip-card device glyph (verified present).
-                icon.name: "auth-sim"
+                // chip-card device glyph (verified present), dialog-question
+                // the stock question mark.
+                icon.name: waiting ? "dialog-question" : "auth-sim"
                 // The full raw reader name on hover, so the exact device is
                 // never hidden by the friendly label.
                 PlasmaComponents.ToolTip.text: multiRoot.smartCard.plainDisplay(modelData)
+                                               + (waiting ? "\n" + waitingText : "")
                 PlasmaComponents.ToolTip.visible: readerChip.hovered
                 PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
                 // Highlight the reader the detail currently reflects, driven
@@ -72,6 +80,7 @@ ColumnLayout {
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: text
                 Accessible.checked: checked
+                Accessible.description: waitingText
             }
         }
     }

@@ -58,6 +58,25 @@ ColumnLayout {
         Component { id: agentUnavailableComp; AgentUnavailableState { smartCard: detailRoot.smartCard } }
     }
 
+    // A chosen file was not signed because its card had gone. Here rather than in
+    // the footer, which hides without a card. Dismissed through an action for
+    // the same reason as the sign result (see SignFileAction).
+    Kirigami.InlineMessage {
+        objectName: "signNotice"
+        Layout.fillWidth: true
+        visible: detailRoot.smartCard.signNotice.length > 0
+        text: detailRoot.smartCard.plainDisplay(detailRoot.smartCard.signNotice)
+        type: Kirigami.MessageType.Error
+        actions: [
+            Kirigami.Action {
+                icon.name: "dialog-close"
+                text: i18nc("@action:button dismiss the signing result message", "Dismiss")
+                displayHint: Kirigami.DisplayHint.IconOnly
+                onTriggered: detailRoot.smartCard.dismissSignNotice()
+            }
+        ]
+    }
+
     // The shared, capability-gated action footer for every present-card state.
     // Self-hides when no action applies (PreAuth / card-less), so it is safe to
     // place unconditionally here below the state Loader.

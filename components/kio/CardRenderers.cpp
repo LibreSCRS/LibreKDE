@@ -3,6 +3,8 @@
 
 #include "CardRenderers.h"
 
+#include "CertificateText.h" // LibreKDE::certificatePurpose
+
 #include <LibreSCRS/AgentClient/AgentCapabilities.h> // Cap::*, has()
 
 #include <QHash>
@@ -32,19 +34,14 @@ const char* const kKeyUsageEnglish[kKeyUsageCount] = {
     "Certificate Signing", "CRL Signing",     "Encipher Only",    "Decipher Only",
 };
 
+// English fallbacks for the purpose names (the worker localizes via RenderLabels).
+constexpr const char* kPurposeSigningEnglish = "Digital Signature";
+constexpr const char* kPurposeAuthenticationEnglish = "Authentication";
+
 // True when the X.509 KeyUsage bit for ordinal @p ordinal is set. The wire mask
 // is ordinal-indexed (bit i == 1u<<i == X.509 KeyUsage ordinal i), so the test is
 // a direct shift — correct for all ordinals 0-8 including the multi-byte
 // ordinal-8 decipherOnly (1u<<8 == 0x100).
-// The two ordinals that decide a certificate's PURPOSE, as opposed to merely
-// naming a permitted operation.
-constexpr int kUsageDigitalSignature = 0;
-constexpr int kUsageNonRepudiation = 1;
-
-// English fallbacks for the purposes above (the worker localizes via RenderLabels).
-constexpr const char* kPurposeSigningEnglish = "Digital Signature";
-constexpr const char* kPurposeAuthenticationEnglish = "Authentication";
-
 bool keyUsageBitSet(quint32 mask, int ordinal)
 {
     return (mask & (1u << static_cast<unsigned>(ordinal))) != 0u;
@@ -112,19 +109,21 @@ QStringList keyUsagePurposes(quint32 keyUsageBits, const RenderLabels& labels)
 
 QString primaryPurpose(quint32 keyUsageBits, const RenderLabels& labels)
 {
-    // nonRepudiation is the signing certificate's mark; digitalSignature alone
-    // is authentication (see the header). Taking the first set bit named every
-    // authentication certificate "Digital Signature".
-    if (keyUsageBitSet(keyUsageBits, kUsageNonRepudiation)) {
+    // The key usage alone, qualified or not: this names a folder, and a folder's
+    // name is part of its URL.
+    switch (LibreKDE::certificatePurpose(keyUsageBits)) {
+    case LibreKDE::CertificatePurpose::Signature:
         return labels.purposeSigning.isEmpty() ? QString::fromUtf8(kPurposeSigningEnglish) : labels.purposeSigning;
-    }
-    if (keyUsageBitSet(keyUsageBits, kUsageDigitalSignature)) {
+    case LibreKDE::CertificatePurpose::Authentication:
         return labels.purposeAuthentication.isEmpty() ? QString::fromUtf8(kPurposeAuthenticationEnglish)
                                                       : labels.purposeAuthentication;
+    case LibreKDE::CertificatePurpose::QualifiedSignature: // never the answer of a key usage
+    case LibreKDE::CertificatePurpose::Other:
+        break;
     }
     // Neither purpose bit: the remaining ordinals name themselves (a CA's
     // Certificate Signing, an encipherment-only key).
-    for (int i = kUsageNonRepudiation + 1; i < kKeyUsageCount; ++i) {
+    for (int i = 0; i < kKeyUsageCount; ++i) {
         if (keyUsageBitSet(keyUsageBits, i)) {
             return usageName(i, labels);
         }
@@ -220,8 +219,10 @@ QString renderCertInfoTxt(const LibreSCRS::AgentClient::CertificateInfo& cert, c
     // have to translate. The verdict is deliberately NOT read from `cert.extra`
     // either: the typed member is the one source of truth.
     line(labels.labelTrust, labels.trustNotEvaluated);
-    // No agent qualified/QSCD signal yet (deferred) — always "unknown".
-    line(labels.labelQualified, labels.qualifiedUnknown);
+    // "unknown" only when the agent gave no answer, never as a "no".
+    line(labels.labelQualified, !cert.qualifiedESignature.has_value() ? labels.qualifiedUnknown
+                                : *cert.qualifiedESignature           ? labels.valueYes
+                                                                      : labels.valueNo);
 
     if (!cert.chainSubjectCns.isEmpty()) {
         line(labels.labelChain, cert.chainSubjectCns.join(QStringLiteral(" -> ")));

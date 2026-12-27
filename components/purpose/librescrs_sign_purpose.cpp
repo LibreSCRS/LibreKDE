@@ -69,10 +69,10 @@ void SignPurposeJob::start()
     }
 
     // Which card signs. On the ordinary desk — no signing-capable card, or
-    // exactly one — this asks nothing and behaves exactly as before. It prompts
-    // only when the desk genuinely holds more than one card that could sign,
-    // where picking silently would sign with a card the user never chose. Key
-    // selection within the chosen card remains the cert chooser's job, one step
+    // exactly one — this asks nothing. It prompts only when the desk holds more
+    // than one card that could sign, one still being recognised included, where
+    // picking silently would sign with a card the user never chose. Key
+    // selection within the chosen card is the certificate question, one step
     // later; wider multi-card management stays a LibreCelik concern.
     const LibreKDE::Signing::SigningCardSelection selection =
         LibreKDE::Signing::chooseSigningCard(*m_client, LibreKDE::Signing::widgetCardChooser());
@@ -83,12 +83,17 @@ void SignPurposeJob::start()
     }
     Client::AgentCard* card = selection.card;
     if (card == nullptr) {
+        if (selection.recognising) {
+            finishWithError(KJob::UserDefinedError, i18nc("@info:status a card is in the reader but not yet readable",
+                                                          "Detecting a card… Try again in a moment."));
+            return;
+        }
         finishWithError(KJob::UserDefinedError, i18nc("@info:status", "Insert a smart card that supports signing."));
         return;
     }
 
-    m_signJob =
-        new LibreKDE::SignJob(card, inputPath, mimeType, QString(), LibreKDE::Signing::widgetCertChooser(), this);
+    m_signJob = new LibreKDE::SignJob(card, inputPath, mimeType, QString(), this);
+    LibreKDE::Signing::askForCertificateInDialog(*m_signJob);
     connect(m_signJob, &LibreKDE::SignJob::succeeded, this, [this](const QString& outputPath) {
         QJsonObject out;
         out.insert(QStringLiteral("url"), QUrl::fromLocalFile(outputPath).toString());

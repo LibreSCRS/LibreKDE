@@ -19,9 +19,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QList>
+#include <QMetaMethod>
 #include <QMimeDatabase>
 #include <QPointer>
 
+#include <algorithm>
 #include <fcntl.h>
 #include <optional>
 #include <utility>
@@ -72,21 +74,17 @@ namespace {
 
 struct SignJob::Private
 {
-    // Held as a QPointer. Two windows can destroy the card between choosing a
-    // certificate and signing with it: an injected CertChooser MAY spin a nested
-    // event loop (the QtWidgets seam raises a modal dialog; the plasmoid
-    // deliberately injects a non-modal seam instead), and beginSign() runs a full
-    // event-loop turn later either way (see the queued hop in
-    // onCertificatesFinished). Either is enough for the agent client to delete
-    // the AgentCard when the card is pulled — its card-removal path terminalizes
-    // every live operation and then destroys the card synchronously. A raw
-    // pointer would dangle by the time beginSign() runs; QPointer auto-nulls so
-    // beginSign() can re-check and fail cleanly.
+    // Held as a QPointer. The agent client deletes the AgentCard synchronously
+    // when the card is pulled, and that can happen for as long as the user is
+    // choosing a certificate, or in the event-loop turn between the choice and
+    // beginSign() (see queueSign). A raw pointer would dangle by then; the
+    // QPointer nulls itself, so beginSign() can re-check and fail cleanly.
     QPointer<Client::AgentCard> card;
     QString inputPath;
     QString mimeType;
     QString formatOverride;
-    CertChooser chooser;
+    /// The certificates of the open question; empty when none is open.
+    QList<Client::CertificateInfo> candidates;
 
     // Settled together, once, in start(): `signOptions` is derived from
     // `choice`, so anything that reassigns one must reassign the other or the
@@ -100,15 +98,13 @@ struct SignJob::Private
     bool emitted = false;
 };
 
-SignJob::SignJob(Client::AgentCard* card, QString inputPath, QString mimeType, QString formatOverride,
-                 CertChooser chooser, QObject* parent)
+SignJob::SignJob(Client::AgentCard* card, QString inputPath, QString mimeType, QString formatOverride, QObject* parent)
     : QObject(parent), d(std::make_unique<Private>())
 {
     d->card = card;
     d->inputPath = std::move(inputPath);
     d->mimeType = std::move(mimeType);
     d->formatOverride = std::move(formatOverride);
-    d->chooser = std::move(chooser);
 }
 
 SignJob::~SignJob() = default;
@@ -130,6 +126,12 @@ void SignJob::fail(const QString& message)
     }
     d->emitted = true;
     Q_EMIT failed(message);
+}
+
+void SignJob::failCardRemoved()
+{
+    fail(i18nc("@info:status sign failed, card removed during selection",
+               "The smart card was removed before signing could start."));
 }
 
 void SignJob::start()
@@ -229,41 +231,78 @@ void SignJob::onCertificatesFinished()
         return;
     }
 
-    QString certId;
-    if (signing.size() == 1) {
-        certId = signing.first().id; // auto-pick the lone signing cert.
-    } else {
-        std::optional<QString> chosen = d->chooser ? d->chooser(signing) : std::nullopt;
-        if (!chosen.has_value()) {
-            fail(i18nc("@info:status user cancelled the certificate chooser", "Signing was cancelled."));
-            return;
-        }
-        certId = chosen.value();
+    if (signing.size() > 1) {
+        askForCertificate(signing);
+        return;
     }
+    queueSign(signing.first().id);
+}
 
-    // Defer the Sign onto a fresh event-loop turn. We are currently inside the
-    // cert operation's `finished` slot — and, above, may have just unwound a
-    // chooser's nested loop from inside it.
-    //
-    // The hop must NOT be removed. It is the only route into beginSign(), and
-    // the turn it inserts is one more point at which a pending card-removal is
-    // delivered before beginSign() runs. That is why beginSign() re-checks the
-    // card even when the injected chooser spun no loop of its own — deleting the
-    // hop would move the sign call back inside the previous operation's terminal
-    // delivery and quietly narrow the window that re-check exists to cover.
+void SignJob::askForCertificate(const QList<Client::CertificateInfo>& candidates)
+{
+    if (!isSignalConnected(QMetaMethod::fromSignal(&SignJob::certificateChoiceRequested))) {
+        fail(i18nc("@info:status user cancelled the certificate chooser", "Signing was cancelled."));
+        return;
+    }
+    if (d->card.isNull()) {
+        failCardRemoved();
+        return;
+    }
+    d->candidates = candidates;
+    // No operation runs while the question is open, so nothing else would tell
+    // of a card pulled meanwhile and the question would stand forever. Queued:
+    // the signal comes from inside the client's own removal of the card, and
+    // what a host does on `failed` must not run in there.
+    connect(
+        d->card, &QObject::destroyed, this,
+        [this]() {
+            if (!d->candidates.isEmpty()) { // answered already: beginSign() makes its own check
+                d->candidates.clear();
+                failCardRemoved();
+            }
+        },
+        Qt::QueuedConnection);
+    // Last, and with a copy: a host may answer, or delete this job, in its slot.
+    Q_EMIT certificateChoiceRequested(candidates);
+}
+
+void SignJob::chooseCertificate(const QString& certId)
+{
+    const bool offered = std::any_of(d->candidates.cbegin(), d->candidates.cend(),
+                                     [&certId](const Client::CertificateInfo& c) { return c.id == certId; });
+    if (!offered) {
+        return;
+    }
+    d->candidates.clear();
+    queueSign(certId);
+}
+
+void SignJob::declineCertificateChoice()
+{
+    if (d->candidates.isEmpty()) {
+        return;
+    }
+    d->candidates.clear();
+    fail(i18nc("@info:status user cancelled the certificate chooser", "Signing was cancelled."));
+}
+
+void SignJob::queueSign(const QString& certId)
+{
+    // We are inside the certificate operation's `finished` slot, or inside the
+    // handler of the user's answer. The turn this inserts is one more point at
+    // which a pending card removal is delivered before beginSign() runs, which
+    // is why beginSign() re-checks the card; calling it directly would move the
+    // sign call back inside the previous operation's terminal delivery.
     QMetaObject::invokeMethod(this, [this, certId]() { beginSign(certId); }, Qt::QueuedConnection);
 }
 
 void SignJob::beginSign(const QString& certId)
 {
-    // Re-check the card: the injected CertChooser may have spun a modal nested
-    // event loop (see Private::card), during which the card could have been
-    // pulled and the AgentCard deleted by the agent client. QPointer auto-nulls
-    // on that delete, so fail cleanly (write nothing) rather than dereference a
-    // freed pointer.
+    // Re-check the card: it may have been pulled while the user was choosing or
+    // in the turn queueSign() inserted (see Private::card). Fail cleanly and
+    // write nothing rather than dereference a freed pointer.
     if (d->card.isNull()) {
-        fail(i18nc("@info:status sign failed, card removed during selection",
-                   "The smart card was removed before signing could start."));
+        failCardRemoved();
         return;
     }
 

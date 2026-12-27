@@ -189,47 +189,47 @@ msgid "Show all details"
 msgstr "Прикажи све податке"
 
 # --- CompactRepresentation.qml (tray) -------------------------------------
-#: components/plasmoid/package/contents/ui/main.qml:45
+#: components/plasmoid/package/contents/ui/main.qml:60
 msgctxt "@info:status tray icon"
 msgid "Detecting a smart card…"
 msgstr "Откривање паметне картице…"
 
-#: components/plasmoid/package/contents/ui/main.qml:46
+#: components/plasmoid/package/contents/ui/main.qml:61
 msgctxt "@info:status tray icon"
 msgid "No smart card inserted"
 msgstr "Нема убачене паметне картице"
 
-#: components/plasmoid/package/contents/ui/main.qml:47
+#: components/plasmoid/package/contents/ui/main.qml:62
 msgctxt "@info:status tray icon"
 msgid "Smart card must be unlocked"
 msgstr "Паметна картица мора да се откључа"
 
-#: components/plasmoid/package/contents/ui/main.qml:48
+#: components/plasmoid/package/contents/ui/main.qml:63
 msgctxt "@info:status tray icon"
 msgid "Identity card ready"
 msgstr "Лична карта спремна"
 
-#: components/plasmoid/package/contents/ui/main.qml:49
+#: components/plasmoid/package/contents/ui/main.qml:64
 msgctxt "@info:status tray icon"
 msgid "PKI token ready"
 msgstr "ПКИ токен спреман"
 
-#: components/plasmoid/package/contents/ui/main.qml:50
+#: components/plasmoid/package/contents/ui/main.qml:65
 msgctxt "@info:status tray icon"
 msgid "Identity and PKI card ready"
 msgstr "Лична карта и ПКИ спремни"
 
-#: components/plasmoid/package/contents/ui/main.qml:51
+#: components/plasmoid/package/contents/ui/main.qml:66
 msgctxt "@info:status tray icon"
 msgid "Unrecognized smart card"
 msgstr "Непозната паметна картица"
 
-#: components/plasmoid/package/contents/ui/main.qml:52
+#: components/plasmoid/package/contents/ui/main.qml:67
 msgctxt "@info:status tray icon"
 msgid "Smart card service unavailable"
 msgstr "Сервис паметних картица није доступан"
 
-#: components/plasmoid/package/contents/ui/main.qml:53
+#: components/plasmoid/package/contents/ui/main.qml:68
 msgctxt "@info:status tray icon"
 msgid "Smart card could not be read"
 msgstr "Паметна картица не може да се прочита"
@@ -239,6 +239,11 @@ msgstr "Паметна картица не може да се прочита"
 msgctxt "@title plasmoid multi-card reader picker"
 msgid "Select a reader"
 msgstr "Изаберите читач"
+
+#: components/plasmoid/package/contents/ui/MultiCardState.qml:45
+msgctxt "@info:tooltip on a card reader's button"
+msgid "Waiting for you to choose a certificate"
+msgstr "Чека да изаберете сертификат"
 
 # --- NoCardState.qml ------------------------------------------------------
 #: components/plasmoid/package/contents/ui/NoCardState.qml:36
@@ -326,49 +331,60 @@ msgctxt "@info:whatsthis refresh button"
 msgid "Re-checks the readers for smart cards."
 msgstr "Поново проверава читаче за паметне картице."
 
-#: components/plasmoid/package/contents/ui/SignFileAction.qml:66
+#: components/plasmoid/package/contents/ui/SignFileAction.qml:65
 msgctxt ""
-"@info:status a file was signed with an implicitly picked certificate; %1 "
-"file name, %2 certificate name, %3 AdES conformance level such as B-T"
+"@info:status a file was signed with the certificate the user chose; %1 file "
+"name, %2 certificate name, %3 AdES conformance level such as B-T"
 msgid "Signed %1 with certificate %2 at %3"
 msgstr "Потписано: %1 сертификатом %2, ниво %3"
 
-#: components/plasmoid/package/contents/ui/SignFileAction.qml:71
+#: components/plasmoid/package/contents/ui/SignFileAction.qml:70
 msgctxt ""
 "@info:status a file was signed; %1 file name, %2 AdES conformance level such "
 "as B-T"
 msgid "Signed %1 at %2"
 msgstr "Потписано: %1, ниво %2"
 
-#: components/plasmoid/package/contents/ui/SignFileAction.qml:75
+#: components/plasmoid/package/contents/ui/SignFileAction.qml:74
 msgctxt ""
-"@info:status a file was signed with an implicitly picked certificate; %1 "
-"file name, %2 certificate name"
+"@info:status a file was signed with the certificate the user chose; %1 file "
+"name, %2 certificate name"
 msgid "Signed %1 with certificate %2"
 msgstr "Потписано: %1 сертификатом %2"
 
-#: components/plasmoid/package/contents/ui/SignFileAction.qml:78
+#: components/plasmoid/package/contents/ui/SignFileAction.qml:77
 msgctxt "@info:status a file was signed"
 msgid "Signed %1"
 msgstr "Потписано: %1"
 
-#: components/plasmoid/package/contents/ui/SignFileAction.qml:100
+#: components/plasmoid/package/contents/ui/CardDetail.qml:73
+#: components/plasmoid/package/contents/ui/SignFileAction.qml:99
 msgctxt "@action:button dismiss the signing result message"
 msgid "Dismiss"
 msgstr "Одбаци"
 
+#: components/plasmoid/package/contents/ui/SignFileAction.qml:120
+msgctxt "@label above the list of signing certificates on the card"
+msgid "Which certificate do you want to sign with?"
+msgstr "Којим сертификатом желите да потпишете?"
+
+#: components/plasmoid/package/contents/ui/SignFileAction.qml:179
+msgctxt "@action:button do not sign with any of the listed certificates"
+msgid "Cancel"
+msgstr "Откажи"
+
 # --- SignFileAction.qml ---------------------------------------------------
-#: components/plasmoid/package/contents/ui/SignFileAction.qml:129
+#: components/plasmoid/package/contents/ui/SignFileAction.qml:209
 msgctxt "@action:button sign a document with the smart card"
 msgid "Sign a file…"
 msgstr "Потпиши фајл…"
 
-#: components/plasmoid/package/contents/ui/SignFileAction.qml:142
+#: components/plasmoid/package/contents/ui/SignFileAction.qml:226
 msgctxt "@info:whatsthis sign a file button"
 msgid "Choose a file and sign it with this card."
 msgstr "Изаберите фајл и потпишите га овом картицом."
 
-#: components/plasmoid/package/contents/ui/SignFileAction.qml:147
+#: components/plasmoid/package/contents/ui/CardView.qml:31
 msgctxt "@title:window choose a file to sign"
 msgid "Choose a file to sign"
 msgstr "Изаберите фајл за потписивање"
