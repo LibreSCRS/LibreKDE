@@ -40,6 +40,12 @@ every entry below describes a change to what you get by building from source.
   ends because the key still awaits a step this software does not offer is
   explained as such instead of with the generic failure text.
 
+- **A refused B-LT or B-LTA signature says why and what to do.** The
+  certificate's issuer is not in the Trusted Lists that could be loaded, the
+  signing certificate could not be confirmed as valid, or the timestamp server's
+  certificate could not be. Until now all three read "The signing engine
+  reported an error".
+
 - **An operation waiting behind another one on the same card says so.** When
   the agent reports that an operation is queued behind another on the same
   reader, the widget shows "Waiting for another operation on this card…"

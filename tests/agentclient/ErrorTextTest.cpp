@@ -194,3 +194,16 @@ TEST(ErrorText, KeyNotActiveHasItsOwnSentence)
     EXPECT_EQ(forCode(ErrorCode::KeyNotActive, QStringLiteral("agent detail")), shared);
     EXPECT_EQ(forOutcome(ErrorCode::KeyNotActive, CallError::None, kNoKey, QString()), shared);
 }
+
+// A refused long-term signature has one sentence for every client, and the
+// agent sends it in English: shown once, as the headline.
+TEST(ErrorText, LongTermRefusalsUseTheSharedSentences)
+{
+    for (const ErrorCode code :
+         {ErrorCode::ChainIncomplete, ErrorCode::RevocationUnavailable, ErrorCode::TsaRevocationUnavailable}) {
+        const QString shared = LibreSCRS::AgentClient::errorCodeSentence(code);
+        ASSERT_FALSE(shared.isEmpty()) << static_cast<int>(code);
+        EXPECT_EQ(forCode(code, QStringLiteral("agent detail")), shared);
+        EXPECT_EQ(forOutcome(code, CallError::None, kNoKey, shared), shared);
+    }
+}

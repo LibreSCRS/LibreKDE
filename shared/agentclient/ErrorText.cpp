@@ -139,7 +139,10 @@ using LibreSCRS::AgentClient::ErrorCode;
     case ErrorCode::CertExpiredBlocked:
         return ki18nd("librekde", "The signing certificate has expired.").toString();
     case ErrorCode::ChainIncomplete:
-        return ki18nd("librekde", "The certificate chain could not be completed.").toString();
+        return ki18nd("librekde", "The document was not signed: the issuer of the signing certificate was not found in "
+                                  "the Trusted Lists that could be loaded. Check the internet connection and the "
+                                  "Trusted Lists in the settings, then try again, or choose level B-T.")
+            .toString();
     case ErrorCode::TsaUnreachable:
         return ki18nd("librekde", "The timestamp authority is unreachable.").toString();
     case ErrorCode::SigningEngineError:
@@ -165,6 +168,18 @@ using LibreSCRS::AgentClient::ErrorCode;
         return ki18nd("librekde",
                       "The key cannot be used until a step that this software does not offer for it has been "
                       "completed.")
+            .toString();
+    // The next two also cover a status nobody could obtain: a translation must
+    // not claim a revocation.
+    case ErrorCode::RevocationUnavailable:
+        return ki18nd("librekde",
+                      "The document was not signed: the signing certificate could not be confirmed as valid. It may be "
+                      "revoked, or its status is not available right now. Check the internet connection and try again; "
+                      "if it keeps happening, contact the certificate's issuer.")
+            .toString();
+    case ErrorCode::TsaRevocationUnavailable:
+        return ki18nd("librekde", "The document was not signed: the certificate of the timestamp server (TSA) could "
+                                  "not be confirmed as valid. Choose level B-T or another TSA server.")
             .toString();
     case ErrorCode::None:
         break;

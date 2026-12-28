@@ -560,7 +560,7 @@ msgid "The card was removed before the operation finished."
 msgstr "Картица је извађена пре него што је операција завршена."
 
 #: shared/agentclient/CredentialText.cpp:86
-#: shared/agentclient/ErrorText.cpp:153
+#: shared/agentclient/ErrorText.cpp:156
 #, kde-format
 msgid "The entry window closed before a code was entered. Try again."
 msgstr ""
@@ -598,13 +598,13 @@ msgctxt "@info:status the operation failed without reporting any reason"
 msgid "The operation did not finish, and no reason was reported."
 msgstr "Операција није завршена, а разлог није пријављен."
 
-#: shared/agentclient/ErrorText.cpp:197
+#: shared/agentclient/ErrorText.cpp:212
 #, kde-format
 msgctxt "@info:status the operation was cancelled"
 msgid "The operation was cancelled."
 msgstr "Операција је отказана."
 
-#: shared/agentclient/ErrorText.cpp:202
+#: shared/agentclient/ErrorText.cpp:217
 #, kde-format
 msgctxt "@info:status the installed PIN entry helper is older than the smart-card service"
 msgid "The secure entry prompt is out of date. Update the smart-card service."
@@ -723,20 +723,28 @@ msgstr "Сертификат за потписивање је истекао."
 
 #: shared/agentclient/ErrorText.cpp:142
 #, kde-format
-msgid "The certificate chain could not be completed."
-msgstr "Ланац сертификата није могуће употпунити."
+msgid ""
+"The document was not signed: the issuer of the signing certificate was not "
+"found in the Trusted Lists that could be loaded. Check the internet "
+"connection and the Trusted Lists in the settings, then try again, or choose "
+"level B-T."
+msgstr ""
+"Документ није потписан: издавалац сертификата за потписивање није пронађен "
+"у листама поверења које су могле да се учитају. Проверите везу са "
+"интернетом и листе поверења у подешавањима, па покушајте поново, или "
+"изаберите ниво B-T."
 
-#: shared/agentclient/ErrorText.cpp:144
+#: shared/agentclient/ErrorText.cpp:147
 #, kde-format
 msgid "The timestamp authority is unreachable."
 msgstr "Ауторитет за временски жиг није доступан."
 
-#: shared/agentclient/ErrorText.cpp:148
+#: shared/agentclient/ErrorText.cpp:151
 #, kde-format
 msgid "The signing engine reported an error."
 msgstr "Механизам за потписивање је пријавио грешку."
 
-#: shared/agentclient/ErrorText.cpp:150
+#: shared/agentclient/ErrorText.cpp:153
 #, kde-format
 msgid ""
 "The document you tried to sign is invalid or could not be read. Check the "
@@ -745,7 +753,7 @@ msgstr ""
 "Документ који сте покушали да потпишете је неисправан или се не може "
 "прочитати. Проверите датотеку."
 
-#: shared/agentclient/ErrorText.cpp:156
+#: shared/agentclient/ErrorText.cpp:159
 #, kde-format
 msgid ""
 "The signing service is not set up correctly — its security module could not "
@@ -754,12 +762,12 @@ msgstr ""
 "Услуга за потписивање није исправно подешена — њен безбедносни модул није "
 "могуће учитати. Проверите инсталацију."
 
-#: shared/agentclient/ErrorText.cpp:160
+#: shared/agentclient/ErrorText.cpp:163
 #, kde-format
 msgid "Too many signing requests. Try again shortly."
 msgstr "Превише захтева за потписивање. Покушајте поново ускоро."
 
-#: shared/agentclient/ErrorText.cpp:166
+#: shared/agentclient/ErrorText.cpp:169
 #, kde-format
 msgid ""
 "The key cannot be used until a step that this software does not offer for it "
@@ -767,6 +775,28 @@ msgid ""
 msgstr ""
 "Кључ не може да се користи док се не заврши корак који овај софтвер за њега "
 "не нуди."
+
+#: shared/agentclient/ErrorText.cpp:176
+#, kde-format
+msgid ""
+"The document was not signed: the signing certificate could not be confirmed "
+"as valid. It may be revoked, or its status is not available right now. "
+"Check the internet connection and try again; if it keeps happening, contact "
+"the certificate's issuer."
+msgstr ""
+"Документ није потписан: није могло да се потврди да сертификат за "
+"потписивање важи. Можда је опозван, или његов статус тренутно није "
+"доступан. Проверите везу са интернетом и покушајте поново; ако се понови, "
+"обратите се издаваоцу сертификата."
+
+#: shared/agentclient/ErrorText.cpp:181
+#, kde-format
+msgid ""
+"The document was not signed: the certificate of the timestamp server (TSA) "
+"could not be confirmed as valid. Choose level B-T or another TSA server."
+msgstr ""
+"Документ није потписан: није могло да се потврди да сертификат сервера за "
+"временски жиг (TSA) важи. Изаберите ниво B-T или други TSA сервер."
 
 # --- shared/agentclient/IdentityRows.cpp (identity field labels) -----------
 #: shared/agentclient/IdentityRows.cpp:40
